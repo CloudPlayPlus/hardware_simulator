@@ -33,6 +33,7 @@ struct WindowsTextInputTraits {
 };
 
 bool IsWindowsTextInputCandidate(const WindowsTextInputTraits &traits);
+bool CanInspectWindowsTextInputWindow(HWND window);
 bool IsWindowsTextInputElementEligible(
     const WindowsTextInputTraits &traits, bool enabled,
     bool keyboard_focusable, const RECT &bounds, const POINT &point);
@@ -66,8 +67,9 @@ private:
 
   static void WorkerMain(std::shared_ptr<WorkerState> state,
                          std::promise<bool> started);
-  static WindowsTextInputDecision Inspect(
-      ::IUIAutomation *automation, const InspectionRequest &request);
+  static const char *Inspect(::IUIAutomation *automation,
+                             const InspectionRequest &request,
+                             WindowsTextInputDecision &decision);
 
   Callback callback_;
   std::shared_ptr<WorkerState> state_;
