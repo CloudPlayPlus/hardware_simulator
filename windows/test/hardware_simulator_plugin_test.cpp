@@ -219,6 +219,32 @@ TEST(WindowsEditingEventMonitor, ClassifiesEditableControls) {
       UIA_ButtonControlTypeId, false, false, false, false, false, false}));
 }
 
+TEST(WindowsEditingEventMonitor, SkipsUnresponsiveWindowAndAcceptsNextWindow) {
+  std::promise<HWND> created;
+  std::promise<void> release;
+  auto resume = release.get_future();
+  std::thread blocked([&] {
+    HWND window = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 100, 100,
+                                nullptr, nullptr, nullptr, nullptr);
+    HWND child = CreateWindowW(L"STATIC", L"", WS_CHILD, 0, 0, 20, 20,
+                               window, nullptr, nullptr, nullptr);
+    created.set_value(child);
+    resume.wait();
+    DestroyWindow(window);
+  });
+  HWND child = created.get_future().get();
+  EXPECT_NE(child, nullptr);
+  EXPECT_FALSE(CanInspectWindowsTextInputWindow(child));
+  release.set_value();
+  blocked.join();
+
+  HWND next = CreateWindowW(L"EDIT", L"", WS_POPUP, 0, 0, 100, 100,
+                            nullptr, nullptr, nullptr, nullptr);
+  ASSERT_NE(next, nullptr);
+  EXPECT_TRUE(CanInspectWindowsTextInputWindow(next));
+  DestroyWindow(next);
+}
+
 TEST(WindowsEditingEventMonitor, FiltersDocumentsAndReadOnlyControls) {
   EXPECT_TRUE(IsWindowsTextInputCandidate(WindowsTextInputTraits{
       UIA_DocumentControlTypeId, true, false, false, true, false, false}));

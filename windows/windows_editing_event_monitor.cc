@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 #include <utility>
 
 namespace hardware_simulator {
@@ -13,6 +14,7 @@ namespace {
 
 constexpr const char *kLogTag = "EDIT_FOCUS";
 constexpr DWORD kFocusSettleDelayMs = 80;
+constexpr UINT kWindowResponseTimeoutMs = 150;
 constexpr DWORD kWorkerStopWaitMs = 250;
 constexpr LONG kPointerHitTolerancePx = 8;
 constexpr int kMaximumParentDepth = 12;
@@ -205,6 +207,15 @@ bool IsWindowsTextInputElementEligible(
     bool keyboard_focusable, const RECT &bounds, const POINT &point) {
   return IsWindowsTextInputCandidate(traits) && enabled &&
          keyboard_focusable && RectContainsPointWithTolerance(bounds, point);
+}
+
+bool CanInspectWindowsTextInputWindow(HWND window) {
+  // WebView2 子窗口仍能响应时，UIA 向上查找父控件也可能卡在宿主窗口。
+  const HWND root = GetAncestor(window, GA_ROOT);
+  return root && !IsHungAppWindow(root) &&
+         SendMessageTimeoutW(root, WM_NULL, 0, 0,
+                             SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
+                             kWindowResponseTimeoutMs, nullptr) != 0;
 }
 
 namespace {
@@ -403,6 +414,9 @@ void WindowsEditingEventMonitor::WorkerMain(std::shared_ptr<WorkerState> state,
 
   CPPLOG_INFO(kLogTag, "Remote-click text input inspector started");
   HANDLE handles[] = {state->stop_event, state->request_event};
+#ifdef CPP_LOG_AVAILABLE
+  std::string_view last_outcome;
+#endif
   bool stopping = false;
   while (!stopping) {
     DWORD wait_result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
@@ -435,7 +449,13 @@ void WindowsEditingEventMonitor::WorkerMain(std::shared_ptr<WorkerState> state,
         state->pending_request.reset();
       }
       if (request.has_value()) {
-        WindowsTextInputDecision decision = Inspect(automation, request.value());
+        WindowsTextInputDecision decision;
+        decision.edit_focus_request_id = request->edit_focus_request_id;
+#ifdef CPP_LOG_AVAILABLE
+        const auto started_at = GetTickCount64();
+#endif
+        [[maybe_unused]] const char *outcome =
+            Inspect(automation, *request, decision);
         bool superseded = false;
         {
           std::lock_guard<std::mutex> lock(state->request_mutex);
@@ -443,6 +463,14 @@ void WindowsEditingEventMonitor::WorkerMain(std::shared_ptr<WorkerState> state,
                        state->pending_request->sequence > request->sequence;
         }
         if (!superseded) {
+#ifdef CPP_LOG_AVAILABLE
+          if (last_outcome != outcome) {
+            CPPLOG_INFO(kLogTag, "request=%lld active=%d outcome=%s elapsed_ms=%llu",
+                        decision.edit_focus_request_id.value_or(-1),
+                        decision.active, outcome, GetTickCount64() - started_at);
+            last_outcome = outcome;
+          }
+#endif
           std::lock_guard<std::mutex> lock(state->callback_mutex);
           if (state->callback) {
             state->callback(decision);
@@ -464,15 +492,17 @@ void WindowsEditingEventMonitor::WorkerMain(std::shared_ptr<WorkerState> state,
   SetEvent(state->finished_event);
 }
 
-WindowsTextInputDecision
-WindowsEditingEventMonitor::Inspect(IUIAutomation *automation,
-                                    const InspectionRequest &request) {
-  WindowsTextInputDecision decision;
-  decision.edit_focus_request_id = request.edit_focus_request_id;
+const char *WindowsEditingEventMonitor::Inspect(
+    IUIAutomation *automation, const InspectionRequest &request,
+    WindowsTextInputDecision &decision) {
+  const HWND hit = WindowFromPoint(request.point);
+  if (!CanInspectWindowsTextInputWindow(hit)) {
+    return "hit_window_unavailable";
+  }
 
   IUIAutomationCacheRequest *cache = CreateCacheRequest(automation);
   if (cache == nullptr) {
-    return decision;
+    return "cache_unavailable";
   }
 
   IUIAutomationElement *element = nullptr;
@@ -483,7 +513,14 @@ WindowsEditingEventMonitor::Inspect(IUIAutomation *automation,
         automation, cache, element, request.point, &decision.secure);
   }
 
+  const char *outcome = "hit_edit";
   if (!decision.active) {
+    const HWND foreground = GetForegroundWindow();
+    if (foreground != GetAncestor(hit, GA_ROOT) &&
+        !CanInspectWindowsTextInputWindow(foreground)) {
+      cache->Release();
+      return "focus_window_unavailable";
+    }
     IUIAutomationElement *focused_element = nullptr;
     if (SUCCEEDED(
             automation->GetFocusedElementBuildCache(cache, &focused_element)) &&
@@ -491,9 +528,10 @@ WindowsEditingEventMonitor::Inspect(IUIAutomation *automation,
       decision.active = TryMatchTextInputElementChain(
           automation, cache, focused_element, request.point, &decision.secure);
     }
+    outcome = decision.active ? "focused_edit" : "no_edit";
   }
   cache->Release();
-  return decision;
+  return outcome;
 }
 
 } // namespace hardware_simulator
