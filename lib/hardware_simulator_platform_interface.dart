@@ -591,6 +591,9 @@ abstract class HardwareSimulatorPlatform extends PlatformInterface {
         'restoreDisplayConfiguration() has not been implemented.');
   }
 
+  /// 原布局恢复持续失败时放弃备份并移除独占虚拟屏；仅 Windows 实现。
+  Future<bool> abandonExclusiveDisplay(int displayUid) async => false;
+
   Future<bool> retainDisplayForHandoff(Map<String, dynamic> data) async =>
       false;
   Future<Map<String, dynamic>?> recoverDisplayHandoff() async => null;

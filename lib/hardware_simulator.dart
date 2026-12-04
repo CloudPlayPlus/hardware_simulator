@@ -648,6 +648,10 @@ class HardwareSimulator {
     return HardwareSimulatorPlatform.instance.restoreDisplayConfiguration();
   }
 
+  /// 原布局恢复持续失败时放弃备份并移除独占虚拟屏，按连接前状态交还系统布局。
+  static Future<bool> abandonExclusiveDisplay(int displayUid) =>
+      HardwareSimulatorPlatform.instance.abandonExclusiveDisplay(displayUid);
+
   static Future<bool> retainDisplayForHandoff(Map<String, dynamic> data) =>
       HardwareSimulatorPlatform.instance.retainDisplayForHandoff(data);
   static Future<Map<String, dynamic>?> recoverDisplayHandoff() =>

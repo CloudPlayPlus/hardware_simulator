@@ -52,6 +52,8 @@ public:
     static bool SetPrimaryDisplayOnly(int display_uid);
     static bool RestoreDisplayConfiguration();
     static bool HasPendingConfiguration();
+    // 原布局恢复持续失败时放弃备份并移除本次独占虚拟屏，按连接前状态交还 Windows 布局。
+    static bool AbandonExclusiveDisplay(int display_uid);
     static bool RetainDisplayForHandoff(int uid, const std::string& viewer, int width, int height, int hz);
     static bool RecoverDisplayHandoff(int& uid, std::string& viewer, int& width, int& height, int& hz);
 
@@ -107,6 +109,7 @@ private:
     
     // Helper method to save current display configuration
     static bool SaveDisplayConfiguration();
+    static void DiscardDisplayBackup();
 };
 
 #endif

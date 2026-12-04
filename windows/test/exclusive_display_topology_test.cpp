@@ -22,6 +22,14 @@ LONG validation_result = ERROR_SUCCESS;
 int service_calls = 0;
 LONG service_status = ERROR_SUCCESS;
 bool reassigned_target = false;
+int extend_calls = 0;
+bool IsTestParsec(const DISPLAYCONFIG_PATH_INFO& path) {
+    return path.targetInfo.adapterId.LowPart == 23 && path.targetInfo.id == 14;
+}
+void TestRemoveDisplay(HANDLE, int) {
+    current_paths.erase(std::remove_if(current_paths.begin(), current_paths.end(), IsTestParsec),
+        current_paths.end());
+}
 
 LONG WINAPI TestBufferSizes(UINT32 flags, UINT32* paths, UINT32* modes) {
     *paths = static_cast<UINT32>((flags == QDC_DATABASE_CURRENT ? saved_paths :
@@ -76,6 +84,17 @@ LONG WINAPI TestApply(UINT32 count, DISPLAYCONFIG_PATH_INFO* paths,
         } else if ((flags & SDC_VIRTUAL_MODE_AWARE) ||
                    path.sourceInfo.modeInfoIdx != DISPLAYCONFIG_PATH_MODE_IDX_INVALID) {
             return ERROR_INVALID_PARAMETER;
+        }
+        return ERROR_SUCCESS;
+    }
+    if (flags & SDC_TOPOLOGY_EXTEND) {
+        CHECK(count == 0 && mode_count == 0);
+        ++extend_calls;
+        current_paths.clear();
+        for (auto path : available_paths) {
+            if (!path.targetInfo.targetAvailable || IsTestParsec(path)) continue;
+            path.flags = DISPLAYCONFIG_PATH_ACTIVE;
+            current_paths.push_back(path);
         }
         return ERROR_SUCCESS;
     }
@@ -148,12 +167,14 @@ struct TestDisplayService {
 #define QueryDisplayConfig TestQuery
 #define DisplayConfigGetDeviceInfo TestDeviceInfo
 #define SetDisplayConfig TestApply
+#define CLOUDPLAYPLUS_VDD_REMOVE_DISPLAY TestRemoveDisplay
 #include "../virtual_display_control.cc"
 #undef DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
 #undef GetDisplayConfigBufferSizes
 #undef QueryDisplayConfig
 #undef DisplayConfigGetDeviceInfo
 #undef SetDisplayConfig
+#undef CLOUDPLAYPLUS_VDD_REMOVE_DISPLAY
 #undef DesktopServiceInputClient
 
 class VirtualDisplayControlTestPeer {
@@ -339,6 +360,44 @@ public:
         CHECK(ResolveRestoreTargets(active, timings, names));
         CHECK(active[0].targetInfo.id == reattached.targetInfo.id && timings[1].id == reattached.targetInfo.id);
         reassigned_target = false;
+
+        // 原布局恢复不了时放弃独占：清掉备份与独占 UID，只按连接前状态交还布局。
+        invalid_temporary_timing = false;
+        apply_result = ERROR_SUCCESS;
+        owned.targetInfo.targetAvailable = physical.targetInfo.targetAvailable = TRUE;
+        auto abandon_setup = [&](bool had_physical) {
+            exclusive_created_uid = 0;
+            current_paths = {owned};
+            active_modes = {source};
+            available_paths = {owned, physical};
+            saved_paths = {physical};
+            saved_modes = {source, target_mode};
+            VirtualDisplayControl::original_paths_ = had_physical
+                ? std::vector<DISPLAYCONFIG_PATH_INFO>{physical} : std::vector<DISPLAYCONFIG_PATH_INFO>{};
+            VirtualDisplayControl::original_modes_ = {source, target_mode};
+            active_backup_names = TargetInterfaces(VirtualDisplayControl::original_paths_);
+            VirtualDisplayControl::has_backup_ = true;
+        };
+        abandon_setup(true);
+        CHECK(!VirtualDisplayControl::AbandonExclusiveDisplay(1));  // 只放弃本进程创建的独占屏。
+        CHECK(VirtualDisplayControl::HasPendingConfiguration());
+        // Windows 未自动点亮时，按它记住的这组显示器布局点亮实体屏。
+        CHECK(VirtualDisplayControl::AbandonExclusiveDisplay(0));
+        CHECK(!VirtualDisplayControl::HasPendingConfiguration() && exclusive_created_uid == -1);
+        CHECK(current_paths.size() == 1 && SameTarget(current_paths[0].targetInfo, physical.targetInfo));
+        CHECK(extend_calls == 0);
+        // 数据库布局也应用失败时，才扩展点亮可用的实体屏。
+        abandon_setup(true);
+        apply_result = ERROR_GEN_FAILURE;
+        CHECK(VirtualDisplayControl::AbandonExclusiveDisplay(0));
+        CHECK(extend_calls == 1);
+        CHECK(current_paths.size() == 1 && SameTarget(current_paths[0].targetInfo, physical.targetInfo));
+        apply_result = ERROR_SUCCESS;
+        // 连接前没有点亮的实体屏：保持全黑，不点亮任何屏。
+        abandon_setup(false);
+        CHECK(VirtualDisplayControl::AbandonExclusiveDisplay(0));
+        CHECK(current_paths.empty() && extend_calls == 1);
+        CHECK(!VirtualDisplayControl::HasPendingConfiguration());
         VirtualDisplayControl::displays_.clear();
     }
 };

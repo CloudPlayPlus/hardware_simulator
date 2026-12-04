@@ -36,6 +36,11 @@
 #include <string>
 #include <vector>
 #include <map>
+
+// 测试替换驱动调用，以验证放弃独占屏后的布局兜底。
+#ifndef CLOUDPLAYPLUS_VDD_REMOVE_DISPLAY
+#define CLOUDPLAYPLUS_VDD_REMOVE_DISPLAY parsec_vdd::VddRemoveDisplay
+#endif
 #include <set>
 #include <functional>
 #include <algorithm>
@@ -1589,28 +1594,66 @@ bool ResolveRestoreTargets(std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
 }
 }
 
+namespace {
+// SetDisplayConfig 可能调整传入数组；失败重试不能修改调用方的备份。
+LONG ApplyLayout(const std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
+                 const std::vector<DISPLAYCONFIG_MODE_INFO>& modes, bool persist) {
+    auto apply_paths = paths;
+    auto apply_modes = modes;
+    LONG result = SetDisplayConfig(static_cast<UINT32>(apply_paths.size()), apply_paths.data(),
+        static_cast<UINT32>(apply_modes.size()), apply_modes.data(),
+        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES |
+        (persist ? SDC_SAVE_TO_DATABASE : 0));
+    if (result == ERROR_ACCESS_DENIED) {
+        LONG service_result = ERROR_GEN_FAILURE;
+        if (hardware_simulator::DesktopServiceInputClient::Instance().RestoreDisplayConfiguration(
+                paths, modes, service_result, persist)) result = service_result;
+    }
+    return result;
+}
+
+bool IsParsecInterface(const std::wstring& path) {
+    const std::wstring prefix = L"\\\\?\\DISPLAY#PSCCDD0#";
+    return _wcsnicmp(path.c_str(), prefix.c_str(), prefix.size()) == 0;
+}
+
+// 当前点亮的非 Parsec 输出数；查询失败返回 -1，调用方按“无法判断”处理。
+int ActiveNonParsecOutputs() {
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+    if (!QueryLayout(QDC_ONLY_ACTIVE_PATHS, paths, modes, true)) return -1;
+    return static_cast<int>(std::count_if(paths.begin(), paths.end(), [](const auto& path) {
+        return !IsParsecInterface(TargetInterface(path.targetInfo));
+    }));
+}
+
+bool HasAvailableNonParsecTarget() {
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+    if (!QueryLayout(QDC_ALL_PATHS, paths, modes, true)) return false;
+    return std::any_of(paths.begin(), paths.end(), [](const auto& path) {
+        return path.targetInfo.targetAvailable && !IsParsecInterface(TargetInterface(path.targetInfo));
+    });
+}
+
+bool IsParsecTargetActive(int uid) {
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+    if (!QueryLayout(QDC_ONLY_ACTIVE_PATHS, paths, modes, true)) return false;
+    return std::any_of(paths.begin(), paths.end(), [uid](const auto& path) {
+        return IsParsecTarget(path.targetInfo, uid);
+    });
+}
+}
+
 bool VirtualDisplayControl::RestoreDisplayConfiguration() {
     return RunDisplayOperationOnInputDesktop([&] {
-    
+
     if (!has_backup_) {
         return true;
     }
 
-    auto apply = [](const auto& paths, const auto& modes, bool persist) -> LONG {
-        // SetDisplayConfig 可能调整传入数组；失败重试不能修改备份。
-        auto apply_paths = paths;
-        auto apply_modes = modes;
-        LONG result = SetDisplayConfig(static_cast<UINT32>(apply_paths.size()), apply_paths.data(),
-            static_cast<UINT32>(apply_modes.size()), apply_modes.data(),
-            SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES |
-            (persist ? SDC_SAVE_TO_DATABASE : 0));
-        if (result == ERROR_ACCESS_DENIED) {
-            LONG service_result = ERROR_GEN_FAILURE;
-            if (hardware_simulator::DesktopServiceInputClient::Instance().RestoreDisplayConfiguration(
-                    paths, modes, service_result, persist)) result = service_result;
-        }
-        return result;
-    };
+    const auto apply = ApplyLayout;
     // 先还原用户的桌面默认值，再临时恢复游戏当时的活动模式。
     auto database_paths = persistent_paths_;
     auto database_modes = persistent_modes_;
@@ -1679,6 +1722,12 @@ bool VirtualDisplayControl::RestoreDisplayConfiguration() {
     CPPLOG_INFO("DISPLAY_RESTORE", "display configuration restored");
     
     // Clear the backup to prevent accidental double-restore
+    DiscardDisplayBackup();
+    return true;
+    });
+}
+
+void VirtualDisplayControl::DiscardDisplayBackup() {
     has_backup_ = false;
     active_backup_names.clear();
     persistent_backup_names.clear();
@@ -1686,8 +1735,58 @@ bool VirtualDisplayControl::RestoreDisplayConfiguration() {
     original_modes_.clear();
     persistent_paths_.clear();
     persistent_modes_.clear();
-    
-    return true;
+}
+
+// 原布局无法恢复（实体屏休眠、断电、换口）时不能一直保留独占屏：那样本机一直黑屏，
+// 且备份残留会让后续独占创建全部被拒。这里放弃备份并移除本次虚拟屏，再把本机交还
+// Windows 自己记住的布局；连接前没有点亮的实体屏时，不主动点亮任何屏。
+bool VirtualDisplayControl::AbandonExclusiveDisplay(int display_uid) {
+    if (display_uid < 0 || display_uid != exclusive_created_uid) return false;
+    return RunDisplayOperationOnInputDesktop([&] {
+        // 备份的接口名在独占时记录；交接恢复的备份没有名字，就趁目标还在时现查。
+        // 查不到名字的目标多半是已断开的实体屏，同样算作连接前点亮过。
+        bool had_physical = false;
+        for (size_t i = 0; has_backup_ && i < original_paths_.size() && !had_physical; ++i) {
+            const auto name = i < active_backup_names.size() && !active_backup_names[i].empty()
+                ? active_backup_names[i] : TargetInterface(original_paths_[i].targetInfo);
+            had_physical = !IsParsecInterface(name);
+        }
+        CPPLOG_WARN("DISPLAY_RESTORE", "abandon exclusive uid=%d hadPhysical=%d",
+            display_uid, had_physical ? 1 : 0);
+
+        CLOUDPLAYPLUS_VDD_REMOVE_DISPLAY(vdd_handle_, display_uid);
+        displays_.erase(std::remove_if(displays_.begin(), displays_.end(), [display_uid](const auto& display) {
+            return display->GetDisplayUid() == display_uid;
+        }), displays_.end());
+        exclusive_created_uid = -1;
+        pre_insert_paths.clear();
+        pre_insert_modes.clear();
+        pre_insert_names.clear();
+        DiscardDisplayBackup();
+#if defined(CLOUDPLAYPLUS_SERVICE_CONSOLE_RECOVERY)
+        ReleaseHandedDisplay(display_uid);
+#endif
+        for (int settle = 0; settle < 20 && IsParsecTargetActive(display_uid); ++settle) Sleep(100);
+
+        // 最后一块活动屏消失时 Windows 通常自己套用数据库布局；已有点亮的实体屏就不再干预。
+        if (!had_physical || ActiveNonParsecOutputs() != 0) {
+            CPPLOG_INFO("DISPLAY_RESTORE", "abandon exclusive uid=%d settled", display_uid);
+            return true;
+        }
+        std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+        if (QueryLayout(QDC_DATABASE_CURRENT, paths, modes)) {
+            const LONG result = ApplyLayout(paths, modes, false);
+            CPPLOG_INFO("DISPLAY_RESTORE", "abandon exclusive database layout status=%ld", result);
+            (void)result;
+        }
+        // Windows 不允许用户禁用最后一块屏；连接前点亮过而现在全黑只能是异常状态。
+        if (ActiveNonParsecOutputs() == 0 && HasAvailableNonParsecTarget()) {
+            const LONG result = SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
+            CPPLOG_WARN("DISPLAY_RESTORE", "abandon exclusive extend fallback status=%ld", result);
+            (void)result;
+        }
+        return true;
     });
 }
 
