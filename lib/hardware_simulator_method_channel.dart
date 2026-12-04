@@ -1059,6 +1059,12 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
   }
 
   @override
+  Future<bool> abandonExclusiveDisplay(int displayUid) async =>
+      await methodChannel.invokeMethod<bool>(
+          'abandonExclusiveDisplay', {'displayUid': displayUid}) ??
+      false;
+
+  @override
   Future<bool> retainDisplayForHandoff(Map<String, dynamic> data) async =>
       await methodChannel.invokeMethod<bool>('retainDisplayForHandoff', data) ??
       false;

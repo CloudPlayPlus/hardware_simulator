@@ -2439,6 +2439,10 @@ void HardwareSimulatorPlugin::HandleMethodCall(
   } else if (method_call.method_name().compare("restoreDisplayConfiguration") == 0) {
      bool success = VirtualDisplayControl::RestoreDisplayConfiguration();
      result->Success(flutter::EncodableValue(success));
+  } else if (method_call.method_name() == "abandonExclusiveDisplay") {
+     const auto it = args->find(flutter::EncodableValue("displayUid"));
+     const auto uid = it == args->end() ? nullptr : std::get_if<int>(&it->second);
+     result->Success(flutter::EncodableValue(uid && VirtualDisplayControl::AbandonExclusiveDisplay(*uid)));
   } else if (method_call.method_name().compare("hasPendingConfiguration") == 0) {
      bool has_pending = VirtualDisplayControl::HasPendingConfiguration();
      result->Success(flutter::EncodableValue(has_pending));
