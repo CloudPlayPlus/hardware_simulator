@@ -443,6 +443,7 @@ public:
         clone_readback = clones;
         clone_modes = {source, target_mode, other_mode};
         clone_readback[1].targetInfo.id = clone_modes[2].id = 18;
+        clone_readback[0].sourceInfo.id = clone_readback[1].sourceInfo.id = clone_modes[0].id = 7;
         VirtualDisplayControl::persistent_paths_ = VirtualDisplayControl::original_paths_ = clones;
         VirtualDisplayControl::persistent_modes_ = VirtualDisplayControl::original_modes_ = {source, target_mode, other_mode};
         VirtualDisplayControl::persistent_modes_[0].sourceMode.width = 2560;
@@ -463,6 +464,7 @@ public:
         CHECK(VirtualDisplayControl::RestoreDisplayConfiguration());
         CHECK(clone_trials == 2 && saved_paths.size() == 2 && current_paths.size() == 2);
         CHECK(saved_paths[1].targetInfo.id == 18 && current_paths[1].targetInfo.id == 18);
+        CHECK(current_paths[0].sourceInfo.id == 7 && current_paths[1].sourceInfo.id == 7);
         CHECK(saved_modes.front().sourceMode.width == 2560 && active_modes.front().sourceMode.width == 3840);
         CHECK(!VirtualDisplayControl::HasPendingConfiguration());
         VirtualDisplayControl::displays_.clear();

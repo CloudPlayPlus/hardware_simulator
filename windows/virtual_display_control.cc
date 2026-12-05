@@ -1633,6 +1633,34 @@ bool SingleClone(const std::vector<DISPLAYCONFIG_PATH_INFO>& paths) {
         paths[0].sourceInfo.modeInfoIdx == paths[1].sourceInfo.modeInfoIdx;
 }
 
+// 回读两块屏都共享源后，按接口绑定当前路由，不覆盖任一快照自己的模式。
+bool BindActiveClone(std::vector<DISPLAYCONFIG_PATH_INFO>& rebound, std::vector<DISPLAYCONFIG_MODE_INFO>& rebound_modes,
+                     const std::vector<std::wstring>& names, const std::vector<DISPLAYCONFIG_PATH_INFO>& actual) {
+    if (!SingleClone(rebound) || !RestorableSnapshot(rebound, rebound_modes) || !SingleClone(actual) ||
+        names.size() != 2 || names[0].empty() || names[1].empty() || !_wcsicmp(names[0].c_str(), names[1].c_str()))
+        return false;
+    const auto identities = TargetInterfaces(actual);
+    for (size_t i = 0; i < rebound.size(); ++i) {
+        auto found = std::find_if(identities.begin(), identities.end(), [&](const auto& id) {
+            return !_wcsicmp(id.c_str(), names[i].c_str());
+        });
+        if (found == identities.end()) return false;
+        const auto& live = actual[found - identities.begin()];
+        auto& p = rebound[i];
+        auto& source = rebound_modes[p.sourceInfo.modeInfoIdx];
+        source.adapterId = p.sourceInfo.adapterId = live.sourceInfo.adapterId;
+        source.id = p.sourceInfo.id = live.sourceInfo.id;
+        p.targetInfo.adapterId = live.targetInfo.adapterId;
+        p.targetInfo.id = live.targetInfo.id;
+        if (p.targetInfo.modeInfoIdx < rebound_modes.size()) {
+            auto& target = rebound_modes[p.targetInfo.modeInfoIdx];
+            target.adapterId = p.targetInfo.adapterId;
+            target.id = p.targetInfo.id;
+        }
+    }
+    return true;
+}
+
 // 此处只准备一对有完整接口身份的复制屏。查询结果顺序可能随枚举变化。
 bool PlanMovedClone(const std::vector<DISPLAYCONFIG_PATH_INFO>& saved,
                     const std::vector<DISPLAYCONFIG_MODE_INFO>& modes, const std::vector<std::wstring>& names,
@@ -1802,6 +1830,20 @@ bool VirtualDisplayControl::RestoreDisplayConfiguration() {
     auto prepare = [](auto& paths, auto& modes, const auto& names, const char* phase, auto& plan) {
         auto resolved = paths;
         auto timings = modes;
+        // 前一步或上次重试可能已经恢复复制组，但其 source id 已变。
+        // 活动快照和持久快照要独立取自己的模式，然后绑定到已验证的同一组。
+        if (SingleClone(paths)) {
+            std::vector<DISPLAYCONFIG_PATH_INFO> active;
+            std::vector<DISPLAYCONFIG_MODE_INFO> live_modes;
+            if (QueryLayout(QDC_ONLY_ACTIVE_PATHS, active, live_modes) && RestorableSnapshot(active, live_modes) &&
+                SingleClone(active) && (active[0].sourceInfo.id != paths[0].sourceInfo.id ||
+                    !SameAdapter(active[0].sourceInfo.adapterId, paths[0].sourceInfo.adapterId))) {
+                if (!BindActiveClone(resolved, timings, names, active)) {
+                    resolved = paths;
+                    timings = modes;
+                }
+            }
+        }
         if (!ResolveRestoreTargets(resolved, timings, names, phase))
             return PlanMovedClone(paths, modes, names, phase, plan);
         paths.swap(resolved);
@@ -1860,28 +1902,9 @@ bool VirtualDisplayControl::RestoreDisplayConfiguration() {
         };
         if (!QueryLayout(QDC_ONLY_ACTIVE_PATHS, actual, actual_modes) || !RestorableSnapshot(actual, actual_modes) ||
             !SingleClone(actual)) return reject("clone-readback-not-shared");
-        // 驱动可把虚拟屏重新挂回实体适配器。仅用当前确认的路由重建原模式。
         auto rebound = paths;
         auto rebound_modes = modes;
-        const auto identities = TargetInterfaces(actual);
-        for (size_t i = 0; i < paths.size(); ++i) {
-            auto found = std::find_if(identities.begin(), identities.end(), [&](const auto& id) {
-                return !_wcsicmp(id.c_str(), names[i].c_str());
-            });
-            if (found == identities.end()) return reject("clone-readback-identity");
-            const auto& live = actual[found - identities.begin()];
-            auto& p = rebound[i];
-            auto& source = rebound_modes[p.sourceInfo.modeInfoIdx];
-            source.adapterId = p.sourceInfo.adapterId = live.sourceInfo.adapterId;
-            source.id = p.sourceInfo.id = live.sourceInfo.id;
-            p.targetInfo.adapterId = live.targetInfo.adapterId;
-            p.targetInfo.id = live.targetInfo.id;
-            if (p.targetInfo.modeInfoIdx < rebound_modes.size()) {
-                auto& target = rebound_modes[p.targetInfo.modeInfoIdx];
-                target.adapterId = p.targetInfo.adapterId;
-                target.id = p.targetInfo.id;
-            }
-        }
+        if (!BindActiveClone(rebound, rebound_modes, names, actual)) return reject("clone-readback-identity");
         auto apply_mode = [&](const auto& p, const auto& m, bool save) -> LONG {
             attempted_save |= save;
             return apply(p, m, save);
