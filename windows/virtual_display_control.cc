@@ -122,6 +122,29 @@ bool QueryLayout(UINT32 flags, std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
     return false;
 }
 
+bool SameAdapter(LUID a, LUID b) {
+    return a.HighPart == b.HighPart && a.LowPart == b.LowPart;
+}
+
+bool RestorableSnapshot(const std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
+                        const std::vector<DISPLAYCONFIG_MODE_INFO>& modes) {
+    if (paths.empty() || modes.empty()) return false;
+    for (const auto& path : paths) {
+        const auto source = path.sourceInfo.modeInfoIdx;
+        const auto target = path.targetInfo.modeInfoIdx;
+        // Backup queries use legacy CCD mode indices. A desktop snapshot needs a source mode.
+        if (!(path.flags & DISPLAYCONFIG_PATH_ACTIVE) || (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE) ||
+            source >= modes.size() || modes[source].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE ||
+            modes[source].id != path.sourceInfo.id || !SameAdapter(modes[source].adapterId, path.sourceInfo.adapterId))
+            return false;
+        if (target != DISPLAYCONFIG_PATH_MODE_IDX_INVALID &&
+            (target >= modes.size() || modes[target].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET ||
+             modes[target].id != path.targetInfo.id || !SameAdapter(modes[target].adapterId, path.targetInfo.adapterId)))
+            return false;
+    }
+    return true;
+}
+
 struct LuidCompare {
     bool operator()(const LUID& a, const LUID& b) const {
         if (a.HighPart != b.HighPart) {
@@ -538,7 +561,8 @@ int VirtualDisplayControl::AddDisplay(bool exclusive, VirtualDisplay::DisplayCon
 
     if (exclusive && (has_backup_ || exclusive_created_uid >= 0 ||
         !RunDisplayOperationOnInputDesktop([] {
-            if (!QueryLayout(QDC_ONLY_ACTIVE_PATHS, pre_insert_paths, pre_insert_modes, true)) return false;
+            if (!QueryLayout(QDC_ONLY_ACTIVE_PATHS, pre_insert_paths, pre_insert_modes, true) ||
+                (!pre_insert_paths.empty() && !RestorableSnapshot(pre_insert_paths, pre_insert_modes))) return false;
             pre_insert_names = TargetInterfaces(pre_insert_paths);
             return true;
         }))) return -1;
@@ -1346,7 +1370,7 @@ bool ActivateExclusiveTarget(int uid, const std::function<bool()>& save_layout) 
 }
 
 bool VirtualDisplayControl::VerifyExclusiveTarget(int uid) {
-    if (uid < 0) return false;
+    if (uid < 0 || uid != exclusive_created_uid || !has_backup_) return false;
     std::wstring expected_source;
     for (const auto& display : displays_) {
         const auto& info = display->GetDisplayInfo();
@@ -1587,6 +1611,91 @@ bool ResolveRestoreTargets(std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
     }
     return true;
 }
+
+// Build a fresh legacy CCD request using only known monitor interfaces and live source routes.
+// Do not infer a desktop mode from the game session, or activate a different output.
+bool RestoreWithFreshTiming(const std::vector<DISPLAYCONFIG_PATH_INFO>& saved,
+                            const std::vector<DISPLAYCONFIG_MODE_INFO>& modes,
+                            const std::vector<std::wstring>& names, bool persist,
+                            const std::function<LONG(const std::vector<DISPLAYCONFIG_PATH_INFO>&,
+                                const std::vector<DISPLAYCONFIG_MODE_INFO>&, bool)>& apply) {
+    if (names.size() != saved.size() || !RestorableSnapshot(saved, modes)) return false;
+    std::vector<DISPLAYCONFIG_PATH_INFO> available, paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> unused, sources;
+    if (!QueryLayout(QDC_ALL_PATHS, available, unused)) return false;
+    std::map<UINT32, UINT32> indices;
+    for (size_t i = 0; i < saved.size(); ++i) {
+        const auto& old = saved[i];
+        const auto& src = old.sourceInfo;
+        const auto route = std::find_if(available.begin(), available.end(), [&](const auto& p) {
+            return p.targetInfo.targetAvailable && SameTarget(p.targetInfo, old.targetInfo) &&
+                p.sourceInfo.id == src.id && SameAdapter(p.sourceInfo.adapterId, src.adapterId);
+        });
+        if (route == available.end() || names[i].empty() ||
+            _wcsicmp(TargetInterface(route->targetInfo).c_str(), names[i].c_str()) != 0) return false;
+        auto path = *route;
+        path.flags = DISPLAYCONFIG_PATH_ACTIVE;
+        auto [it, added] = indices.emplace(src.modeInfoIdx, static_cast<UINT32>(sources.size()));
+        if (added) sources.push_back(modes[src.modeInfoIdx]);
+        path.sourceInfo.modeInfoIdx = it->second;
+        path.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        path.targetInfo.rotation = old.targetInfo.rotation;
+        path.targetInfo.scaling = old.targetInfo.scaling;
+        path.targetInfo.refreshRate = old.targetInfo.refreshRate;
+        path.targetInfo.scanLineOrdering = old.targetInfo.scanLineOrdering;
+        if (old.targetInfo.modeInfoIdx < modes.size()) {
+            const auto& signal = modes[old.targetInfo.modeInfoIdx].targetMode.targetVideoSignalInfo;
+            if (signal.vSyncFreq.Numerator && signal.vSyncFreq.Denominator) {
+                path.targetInfo.refreshRate = signal.vSyncFreq;
+                path.targetInfo.scanLineOrdering = signal.scanLineOrdering;
+            }
+        }
+        if (!path.targetInfo.refreshRate.Numerator && !path.targetInfo.refreshRate.Denominator)
+            path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+        paths.push_back(path);
+    }
+    auto matches = [&](UINT32 flags) {
+        std::vector<DISPLAYCONFIG_PATH_INFO> actual;
+        std::vector<DISPLAYCONFIG_MODE_INFO> actual_modes;
+        if (!QueryLayout(flags, actual, actual_modes) || actual.size() != paths.size() ||
+            !RestorableSnapshot(actual, actual_modes)) return false;
+        for (size_t i = 0; i < paths.size(); ++i) {
+            const auto& p = paths[i];
+            const auto match = std::find_if(actual.begin(), actual.end(), [&](const auto& other) {
+                return SameTarget(p.targetInfo, other.targetInfo);
+            });
+            if (match == actual.end() || match->sourceInfo.id != p.sourceInfo.id ||
+                !SameAdapter(match->sourceInfo.adapterId, p.sourceInfo.adapterId) ||
+                _wcsicmp(TargetInterface(match->targetInfo).c_str(), names[i].c_str()) != 0 ||
+                match->targetInfo.rotation != p.targetInfo.rotation ||
+                (p.targetInfo.scaling != DISPLAYCONFIG_SCALING_PREFERRED &&
+                 match->targetInfo.scaling != p.targetInfo.scaling)) return false;
+            const auto& before = sources[p.sourceInfo.modeInfoIdx].sourceMode;
+            const auto& after = actual_modes[match->sourceInfo.modeInfoIdx].sourceMode;
+            if (before.width != after.width || before.height != after.height || before.pixelFormat != after.pixelFormat ||
+                before.position.x != after.position.x || before.position.y != after.position.y) return false;
+            const auto& rate = p.targetInfo.refreshRate;
+            auto freq = match->targetInfo.refreshRate;
+            auto scan = match->targetInfo.scanLineOrdering;
+            if (match->targetInfo.modeInfoIdx < actual_modes.size()) {
+                const auto& signal = actual_modes[match->targetInfo.modeInfoIdx].targetMode.targetVideoSignalInfo;
+                if (signal.vSyncFreq.Numerator && signal.vSyncFreq.Denominator) {
+                    freq = signal.vSyncFreq;
+                    scan = signal.scanLineOrdering;
+                }
+            }
+            if (p.targetInfo.scanLineOrdering != DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED &&
+                scan != p.targetInfo.scanLineOrdering) return false;
+            if (rate.Numerator && (!freq.Denominator ||
+                static_cast<uint64_t>(rate.Numerator) * freq.Denominator !=
+                static_cast<uint64_t>(freq.Numerator) * rate.Denominator)) return false;
+        }
+        return true;
+    };
+    // Prove the driver can produce the requested layout before changing the desktop default.
+    if (apply(paths, sources, false) != ERROR_SUCCESS || !matches(QDC_ONLY_ACTIVE_PATHS)) return false;
+    return !persist || (apply(paths, sources, true) == ERROR_SUCCESS && matches(QDC_DATABASE_CURRENT));
+}
 }
 
 bool VirtualDisplayControl::RestoreDisplayConfiguration() {
@@ -1621,13 +1730,23 @@ bool VirtualDisplayControl::RestoreDisplayConfiguration() {
         CPPLOG_WARN("DISPLAY_RESTORE", "saved monitor identity or route changed; keeping backups");
         return false;
     }
-    const LONG persisted = apply(database_paths, database_modes, true);
+    const auto restore = [&](const auto& paths, const auto& modes, const auto& names, bool persist) {
+        LONG result = apply(paths, modes, persist);
+        if (result == ERROR_INVALID_PARAMETER) {
+            const bool recovered = RestoreWithFreshTiming(paths, modes, names, persist, apply);
+            CPPLOG_WARN("DISPLAY_RESTORE", "restore status=87 persist=%d paths=%zu modes=%zu freshTiming=%d",
+                persist, paths.size(), modes.size(), recovered);
+            if (recovered) result = ERROR_SUCCESS;
+        }
+        return result;
+    };
+    const LONG persisted = restore(database_paths, database_modes, persistent_backup_names, true);
     if (persisted != ERROR_SUCCESS) {
         CPPLOG_WARN("DISPLAY_RESTORE", "restore failed status=%ld persist=1; keeping backups", persisted);
         return false;
     }
     if (!ResolveRestoreTargets(session_paths, session_modes, active_backup_names)) return false;
-    LONG result = apply(session_paths, session_modes, false);
+    LONG result = restore(session_paths, session_modes, active_backup_names, false);
     bool disconnected = false;
     if (result == ERROR_BAD_CONFIGURATION && exclusive_created_uid >= 0 && original_paths_.size() == 1) {
         // DP 断电后目标可能消失，重新上电也可能使保存的目标时序失效。
@@ -1777,8 +1896,14 @@ bool VirtualDisplayControl::RecoverDisplayHandoff(int& uid, std::string& viewer,
 }
 
 bool VirtualDisplayControl::SaveDisplayConfiguration() {
-    if (!QueryLayout(QDC_DATABASE_CURRENT, persistent_paths_, persistent_modes_) ||
-        !QueryLayout(QDC_ONLY_ACTIVE_PATHS, original_paths_, original_modes_)) return false;
+    auto snapshot = [](UINT32 flags, auto& paths, auto& modes) {
+        if (!QueryLayout(flags, paths, modes)) return false;
+        if (RestorableSnapshot(paths, modes)) return true;
+        CPPLOG_WARN("DISPLAY_RESTORE", "incomplete backup flags=%u paths=%zu modes=%zu", flags, paths.size(), modes.size());
+        return false;
+    };
+    if (!snapshot(QDC_DATABASE_CURRENT, persistent_paths_, persistent_modes_) ||
+        !snapshot(QDC_ONLY_ACTIVE_PATHS, original_paths_, original_modes_)) return false;
     if (exclusive_created_uid >= 0) {
         persistent_backup_names = TargetInterfaces(persistent_paths_);
         active_backup_names = TargetInterfaces(original_paths_);

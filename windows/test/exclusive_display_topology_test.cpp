@@ -17,6 +17,9 @@ std::vector<DISPLAYCONFIG_PATH_INFO> available_paths;
 bool ignore_apply = false;
 bool fail_temporary = false;
 bool invalid_temporary_timing = false;
+bool reject_restore_timings = false;
+bool distort_restore_trial = false;
+unsigned source_only_persists = 0;
 bool reject_supplied_target = false;
 LONG validation_result = ERROR_SUCCESS;
 int service_calls = 0;
@@ -79,6 +82,13 @@ LONG WINAPI TestApply(UINT32 count, DISPLAYCONFIG_PATH_INFO* paths,
         }
         return ERROR_SUCCESS;
     }
+    if (reject_restore_timings) {
+        for (UINT32 i = 0; i < count; ++i) {
+            if (paths[i].targetInfo.modeInfoIdx != DISPLAYCONFIG_PATH_MODE_IDX_INVALID)
+                return ERROR_INVALID_PARAMETER;
+        }
+        if (flags & SDC_SAVE_TO_DATABASE) ++source_only_persists;
+    }
     if (ignore_apply) return ERROR_SUCCESS;
     if (apply_result != ERROR_SUCCESS) return apply_result;
     if (reject_supplied_target) {
@@ -95,6 +105,8 @@ LONG WINAPI TestApply(UINT32 count, DISPLAYCONFIG_PATH_INFO* paths,
     current_paths.assign(paths, paths + count);
     active_modes.clear();
     if (mode_count) active_modes.assign(modes, modes + mode_count);
+    if (distort_restore_trial && !(flags & SDC_SAVE_TO_DATABASE) && !active_modes.empty())
+        active_modes.front().sourceMode.width++;
     if (flags & SDC_SAVE_TO_DATABASE) {
         saved_paths = current_paths;
         saved_modes = active_modes;
@@ -165,6 +177,9 @@ public:
             current_paths[i].flags = DISPLAYCONFIG_PATH_ACTIVE;
             current_paths[i].sourceInfo.id = i;
             current_paths[i].sourceInfo.modeInfoIdx = i;
+            current_paths[i].targetInfo.id = i;
+            current_paths[i].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+            active_modes[i].id = i;
             active_modes[i].infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
             active_modes[i].sourceMode.position.x = 1920 * i;
         }
@@ -177,6 +192,13 @@ public:
         VirtualDisplayControl::displays_.push_back(std::make_unique<VirtualDisplay>(
             VirtualDisplay::DisplayConfig(1920, 1080), info, 42));
 
+        // A new monitor set may have database paths without modes. Never publish that backup.
+        const auto database_modes = saved_modes;
+        saved_modes.clear();
+        CHECK(!VirtualDisplayControl::SetPrimaryDisplayOnly(42));
+        CHECK(!VirtualDisplayControl::HasPendingConfiguration());
+        CHECK(IsActive(0) && IsActive(1));
+        saved_modes = database_modes;
         CHECK(VirtualDisplayControl::SetPrimaryDisplayOnly(42));
         CHECK(!IsActive(0) && IsActive(1));
         CHECK(active_modes[1].sourceMode.position.x == 0);
@@ -214,6 +236,7 @@ public:
         // 目标时序被驱动拒绝时，保留源尺寸重选目标时序；原备份必须完整恢复。
         DISPLAYCONFIG_MODE_INFO target_mode{};
         target_mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
+        target_mode.id = current_paths[1].targetInfo.id;
         current_paths[1].targetInfo.modeInfoIdx = static_cast<UINT32>(active_modes.size());
         active_modes.push_back(target_mode);
         saved_paths = current_paths; saved_modes = active_modes;
@@ -239,8 +262,12 @@ public:
         current_paths[0].targetInfo.id = current_paths[1].targetInfo.id = 14;
         current_paths[1].targetInfo.adapterId.LowPart = 23;
         current_paths[0].sourceInfo.id = current_paths[1].sourceInfo.id = 0;
+        current_paths[1].sourceInfo.modeInfoIdx = 0; // shared source (clone)
+        active_modes.back().id = 14;
+        active_modes.back().adapterId.LowPart = 23;
         for (auto& p : current_paths) p.targetInfo.targetAvailable = TRUE;
         saved_paths = available_paths = current_paths;
+        saved_modes = active_modes;
         available_paths[1].flags |= DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE;
         pre_insert_paths = {current_paths.front()};
         pre_insert_modes = active_modes;
@@ -339,6 +366,38 @@ public:
         CHECK(ResolveRestoreTargets(active, timings, names));
         CHECK(active[0].targetInfo.id == reattached.targetInfo.id && timings[1].id == reattached.targetInfo.id);
         reassigned_target = false;
+
+        // Both snapshots return 87 for old target timings. Two cloned outputs share a
+        // source; the persisted desktop and temporary game resolution remain separate.
+        auto other = physical;
+        other.targetInfo.adapterId.LowPart = 23;
+        other.targetInfo.modeInfoIdx = 2;
+        target_mode.id = physical.targetInfo.id;
+        auto other_mode = target_mode;
+        other_mode.adapterId = other.targetInfo.adapterId;
+        std::vector<DISPLAYCONFIG_PATH_INFO> clones{physical, other};
+        available_paths = clones;
+        VirtualDisplayControl::original_paths_ = VirtualDisplayControl::persistent_paths_ = clones;
+        VirtualDisplayControl::original_modes_ = {source, target_mode, other_mode};
+        VirtualDisplayControl::persistent_modes_ = VirtualDisplayControl::original_modes_;
+        VirtualDisplayControl::persistent_modes_[0].sourceMode.width = 2560;
+        active_backup_names = persistent_backup_names = TargetInterfaces(clones);
+        VirtualDisplayControl::has_backup_ = true;
+        reject_restore_timings = true;
+        distort_restore_trial = true;
+        CHECK(!VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(VirtualDisplayControl::HasPendingConfiguration() && source_only_persists == 0);
+        distort_restore_trial = false;
+        available_paths.pop_back();
+        CHECK(!VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(source_only_persists == 0);
+        available_paths = clones;
+        CHECK(VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(!VirtualDisplayControl::HasPendingConfiguration() && source_only_persists == 1);
+        CHECK(saved_paths.size() == 2 && saved_modes.size() == 1 && active_modes.size() == 1);
+        CHECK(saved_paths[0].sourceInfo.modeInfoIdx == saved_paths[1].sourceInfo.modeInfoIdx);
+        CHECK(saved_modes[0].sourceMode.width == 2560 && active_modes[0].sourceMode.width == 3840);
+        reject_restore_timings = false;
         VirtualDisplayControl::displays_.clear();
     }
 };
