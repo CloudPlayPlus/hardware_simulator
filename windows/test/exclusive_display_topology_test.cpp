@@ -2,6 +2,9 @@
 #include "../virtual_display_control.h"
 #include "../desktop_service_input_client.h"
 #include <algorithm>
+#include <cstdarg>
+#include <cstring>
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 
@@ -182,6 +185,22 @@ struct TestDisplayService {
 };
 }
 
+// 测试中捕获真正的格式化日志，不依赖本机 cpp_log 安装或写入日志文件。
+#include "../cpp_log_shim.h"
+#undef CPPLOG_WARN
+namespace {
+std::string mismatch_log;
+void CaptureWarning(const char* tag, const char* format, ...) {
+    if (std::string(tag) != "DISPLAY_RESTORE" || !std::strstr(format, "field=")) return;
+    char line[512]{};
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    mismatch_log = line;
+}
+}
+#define CPPLOG_WARN(...) CaptureWarning(__VA_ARGS__)
 #define DesktopServiceInputClient TestDisplayService
 #define GetDisplayConfigBufferSizes TestBufferSizes
 #define QueryDisplayConfig TestQuery
@@ -194,6 +213,56 @@ struct TestDisplayService {
 #undef DisplayConfigGetDeviceInfo
 #undef SetDisplayConfig
 #undef DesktopServiceInputClient
+
+// 复现双屏复制：数据库保存等比缩放，驱动在像素一一对应时报告 IDENTITY。
+static void TestScalingReadback(std::vector<DISPLAYCONFIG_PATH_INFO> request,
+                                std::vector<DISPLAYCONFIG_MODE_INFO> timings) {
+    auto& source = timings[0].sourceMode;
+    source.width = 2560;
+    source.height = 1600;
+    for (auto& path : request) {
+        path.targetInfo.scaling = DISPLAYCONFIG_SCALING_ASPECTRATIOCENTEREDMAX;
+        path.targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
+    }
+    auto probe = [&](bool same_size, bool target_present, bool alter_database, bool quarter_turn) {
+        available_paths = request;
+        unsigned saves = 0;
+        auto applied = [&](const auto& ps, const auto& ms, bool persist) -> LONG {
+            current_paths = ps;
+            active_modes = ms;
+            for (auto& path : current_paths) {
+                if (target_present) {
+                    DISPLAYCONFIG_MODE_INFO target{};
+                    target.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
+                    target.adapterId = path.targetInfo.adapterId;
+                    target.id = path.targetInfo.id;
+                    target.targetMode.targetVideoSignalInfo.activeSize = {
+                        quarter_turn ? source.height : source.width, quarter_turn ? source.width : source.height};
+                    if (!same_size) ++target.targetMode.targetVideoSignalInfo.activeSize.cx;
+                    path.targetInfo.modeInfoIdx = static_cast<UINT32>(active_modes.size());
+                    active_modes.push_back(target);
+                }
+                if (!persist || alter_database) path.targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
+            }
+            if (persist) { ++saves; saved_paths = current_paths; saved_modes = active_modes; }
+            return ERROR_SUCCESS;
+        };
+        mismatch_log.clear();
+        bool ok = RestoreWithFreshTiming(request, timings, TargetInterfaces(request), true, applied);
+        CHECK(saves == static_cast<unsigned>(same_size && target_present));
+        if (!ok) {
+            CHECK(mismatch_log.find(alter_database ? "readback=database" : "readback=active") != std::string::npos);
+            CHECK(mismatch_log.find("field=scaling expected=4 actual=1") != std::string::npos);
+        }
+        return ok;
+    };
+    CHECK(probe(true, true, false, false));
+    CHECK(!probe(false, true, false, false));
+    CHECK(!probe(true, false, false, false));
+    CHECK(!probe(true, true, true, false));
+    for (auto& path : request) path.targetInfo.rotation = DISPLAYCONFIG_ROTATION_ROTATE90;
+    CHECK(probe(true, true, false, true));
+}
 
 class VirtualDisplayControlTestPeer {
 public:
@@ -425,6 +494,7 @@ public:
         CHECK(saved_paths[0].sourceInfo.modeInfoIdx == saved_paths[1].sourceInfo.modeInfoIdx);
         CHECK(saved_modes[0].sourceMode.width == 2560 && active_modes[0].sourceMode.width == 3840);
         reject_restore_timings = false;
+        TestScalingReadback(clones, {source, target_mode, other_mode});
         // 独占时同一显示器接口仅在另一适配器上可用；复制成功后 Windows 重新暴露共享源。
         invalid_temporary_timing = false;
         auto moved = other;

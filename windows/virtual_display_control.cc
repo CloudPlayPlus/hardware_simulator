@@ -126,21 +126,51 @@ bool SameAdapter(LUID a, LUID b) {
     return a.HighPart == b.HighPart && a.LowPart == b.LowPart;
 }
 
+// 同时标明正在恢复哪份快照，以及实际查询了活动桌面还是持久数据库。
+struct ReadbackLog {
+    const char* phase;
+    const char* view;
+    bool mismatch(size_t path, const char* field, const std::string& expected, const std::string& actual) const {
+        CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s readback=%s path=%zu field=%s expected=%s actual=%s",
+            phase, view, path, field, expected.c_str(), actual.c_str());
+        return false;
+    }
+    template<class A, class B>
+    bool values(size_t path, const char* field, A expected, B actual) const {
+        return mismatch(path, field, std::to_string(expected), std::to_string(actual));
+    }
+};
+
+uint64_t AdapterNumber(LUID id) {
+    return (static_cast<uint64_t>(static_cast<UINT32>(id.HighPart)) << 32) | id.LowPart;
+}
+
 bool RestorableSnapshot(const std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
-                        const std::vector<DISPLAYCONFIG_MODE_INFO>& modes) {
-    if (paths.empty() || modes.empty()) return false;
-    for (const auto& path : paths) {
-        const auto source = path.sourceInfo.modeInfoIdx;
-        const auto target = path.targetInfo.modeInfoIdx;
-        // Backup queries use legacy CCD mode indices. A desktop snapshot needs a source mode.
-        if (!(path.flags & DISPLAYCONFIG_PATH_ACTIVE) || (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE) ||
-            source >= modes.size() || modes[source].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE ||
-            modes[source].id != path.sourceInfo.id || !SameAdapter(modes[source].adapterId, path.sourceInfo.adapterId))
-            return false;
-        if (target != DISPLAYCONFIG_PATH_MODE_IDX_INVALID &&
-            (target >= modes.size() || modes[target].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET ||
-             modes[target].id != path.targetInfo.id || !SameAdapter(modes[target].adapterId, path.targetInfo.adapterId)))
-            return false;
+                        const std::vector<DISPLAYCONFIG_MODE_INFO>& modes, const ReadbackLog* log = nullptr) {
+    auto bad = [&](size_t i, const char* field, auto expected, auto actual) {
+        return log ? log->values(i, field, expected, actual) : false;
+    };
+    if (paths.empty()) return bad(0, "minPathCount", 1, 0);
+    if (modes.empty()) return bad(0, "minModeCount", 1, 0);
+    for (size_t i = 0; i < paths.size(); ++i) {
+        const auto& path = paths[i];
+        if (!(path.flags & DISPLAYCONFIG_PATH_ACTIVE)) return bad(i, "active", 1, 0);
+        if (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE) return bad(i, "virtualMode", 0, 1);
+        // 传统 CCD 快照必须有源模式；目标模式可以未指定。
+        auto valid = [&](const auto& endpoint, bool source) {
+            const auto index = endpoint.modeInfoIdx;
+            if (index >= modes.size())
+                return bad(i, source ? "sourceModeIndexMax" : "targetModeIndexMax", modes.size() - 1, index);
+            const auto type = source ? DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE : DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
+            const auto& mode = modes[index];
+            if (mode.infoType != type) return bad(i, source ? "sourceModeType" : "targetModeType", type, mode.infoType);
+            if (mode.id != endpoint.id) return bad(i, source ? "sourceModeId" : "targetModeId", endpoint.id, mode.id);
+            if (!SameAdapter(mode.adapterId, endpoint.adapterId))
+                return bad(i, source ? "sourceModeAdapter" : "targetModeAdapter", AdapterNumber(endpoint.adapterId), AdapterNumber(mode.adapterId));
+            return true;
+        };
+        if (!valid(path.sourceInfo, true) || (path.targetInfo.modeInfoIdx != DISPLAYCONFIG_PATH_MODE_IDX_INVALID &&
+                !valid(path.targetInfo, false))) return false;
     }
     return true;
 }
@@ -1748,40 +1778,66 @@ bool RestoreWithFreshTiming(const std::vector<DISPLAYCONFIG_PATH_INFO>& saved,
         paths.push_back(path);
     }
     auto matches = [&](UINT32 flags) {
+        const bool active = flags == QDC_ONLY_ACTIVE_PATHS;
+        const ReadbackLog log{persist ? "database" : "session", active ? "active" : "database"};
         std::vector<DISPLAYCONFIG_PATH_INFO> actual;
         std::vector<DISPLAYCONFIG_MODE_INFO> actual_modes;
-        if (!QueryLayout(flags, actual, actual_modes) || actual.size() != paths.size() ||
-            !RestorableSnapshot(actual, actual_modes)) return false;
+        if (!QueryLayout(flags, actual, actual_modes)) return log.mismatch(0, "query", "snapshot", "unavailable");
+        if (actual.size() != paths.size()) return log.values(0, "pathCount", paths.size(), actual.size());
+        if (!RestorableSnapshot(actual, actual_modes, &log)) return false;
         for (size_t i = 0; i < paths.size(); ++i) {
             const auto& p = paths[i];
             const auto match = std::find_if(actual.begin(), actual.end(), [&](const auto& other) {
                 return SameTarget(p.targetInfo, other.targetInfo);
             });
-            if (match == actual.end() || match->sourceInfo.id != p.sourceInfo.id ||
-                !SameAdapter(match->sourceInfo.adapterId, p.sourceInfo.adapterId) ||
-                _wcsicmp(TargetInterface(match->targetInfo).c_str(), names[i].c_str()) != 0 ||
-                match->targetInfo.rotation != p.targetInfo.rotation ||
-                (p.targetInfo.scaling != DISPLAYCONFIG_SCALING_PREFERRED &&
-                 match->targetInfo.scaling != p.targetInfo.scaling)) return false;
+            if (match == actual.end()) {
+                auto target = [](const auto& t) { return std::to_string(AdapterNumber(t.adapterId)) + "/" + std::to_string(t.id); };
+                std::string observed;
+                for (const auto& other : actual) observed += (observed.empty() ? "" : ",") + target(other.targetInfo);
+                return log.mismatch(i, "target", target(p.targetInfo), observed);
+            }
+            auto equal = [&](const char* field, auto expected, auto observed) {
+                return expected == observed || log.values(i, field, expected, observed);
+            };
+            if (!equal("sourceId", p.sourceInfo.id, match->sourceInfo.id) ||
+                !equal("sourceAdapter", AdapterNumber(p.sourceInfo.adapterId), AdapterNumber(match->sourceInfo.adapterId))) return false;
+            const auto name = TargetInterface(match->targetInfo);
+            if (_wcsicmp(name.c_str(), names[i].c_str()) != 0)
+                return log.mismatch(i, "monitorInterface", "saved", name.empty() ? "unavailable" : "different");
             const auto& before = sources[p.sourceInfo.modeInfoIdx].sourceMode;
             const auto& after = actual_modes[match->sourceInfo.modeInfoIdx].sourceMode;
-            if (before.width != after.width || before.height != after.height || before.pixelFormat != after.pixelFormat ||
-                before.position.x != after.position.x || before.position.y != after.position.y) return false;
+            if (!equal("rotation", p.targetInfo.rotation, match->targetInfo.rotation) ||
+                !equal("width", before.width, after.width) || !equal("height", before.height, after.height) ||
+                !equal("pixelFormat", before.pixelFormat, after.pixelFormat) ||
+                !equal("positionX", before.position.x, after.position.x) || !equal("positionY", before.position.y, after.position.y)) return false;
             const auto& rate = p.targetInfo.refreshRate;
             auto freq = match->targetInfo.refreshRate;
             auto scan = match->targetInfo.scanLineOrdering;
+            bool same_size = false;
             if (match->targetInfo.modeInfoIdx < actual_modes.size()) {
                 const auto& signal = actual_modes[match->targetInfo.modeInfoIdx].targetMode.targetVideoSignalInfo;
                 if (signal.vSyncFreq.Numerator && signal.vSyncFreq.Denominator) {
                     freq = signal.vSyncFreq;
                     scan = signal.scanLineOrdering;
                 }
+                const bool swapped = p.targetInfo.rotation == DISPLAYCONFIG_ROTATION_ROTATE90 ||
+                    p.targetInfo.rotation == DISPLAYCONFIG_ROTATION_ROTATE270;
+                same_size = after.width && after.height &&
+                    signal.activeSize.cx == (swapped ? after.height : after.width) &&
+                    signal.activeSize.cy == (swapped ? after.width : after.height);
             }
+            // 数据库记录用户的缩放策略；等像素的活动路径可报告实际未缩放。
+            if (!(active && (p.targetInfo.scaling == DISPLAYCONFIG_SCALING_PREFERRED ||
+                    (match->targetInfo.scaling == DISPLAYCONFIG_SCALING_IDENTITY && same_size))) &&
+                !equal("scaling", p.targetInfo.scaling, match->targetInfo.scaling)) return false;
             if (p.targetInfo.scanLineOrdering != DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED &&
-                scan != p.targetInfo.scanLineOrdering) return false;
+                !equal("scanLineOrdering", p.targetInfo.scanLineOrdering, scan)) return false;
             if (rate.Numerator && (!freq.Denominator ||
                 static_cast<uint64_t>(rate.Numerator) * freq.Denominator !=
-                static_cast<uint64_t>(freq.Numerator) * rate.Denominator)) return false;
+                static_cast<uint64_t>(freq.Numerator) * rate.Denominator)) {
+                auto ratio = [](const auto& r) { return std::to_string(r.Numerator) + "/" + std::to_string(r.Denominator); };
+                return log.mismatch(i, "refreshRate", ratio(rate), ratio(freq));
+            }
         }
         return true;
     };
