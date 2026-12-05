@@ -329,12 +329,35 @@ static int VddAddDisplay(HANDLE vdd)
 * @param vdd The device handle of VDD.
 * @param index The index of the display will be removed.
 */
+// 等待拔屏 IOCTL 的最终结果。超时后撤销并收割在途请求，避免旧请求随后拔掉复用的 UID。
+static DWORD VddTryRemoveDisplay(HANDLE vdd, int index)
+{
+    BYTE input[32] = {};
+    input[0] = (BYTE)((index >> 8) & 0xff);
+    input[1] = (BYTE)(index & 0xff);
+    DWORD output = 0, bytes = 0;
+    OVERLAPPED op = {};
+    op.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!op.hEvent) return GetLastError();
+    DWORD status = ERROR_SUCCESS;
+    if (!DeviceIoControl(vdd, VDD_IOCTL_REMOVE, input, sizeof(input), &output,
+            sizeof(output), &bytes, &op)) {
+        status = GetLastError();
+        if (status == ERROR_IO_PENDING) {
+            if (GetOverlappedResultEx(vdd, &op, &bytes, 5000, FALSE)) status = ERROR_SUCCESS;
+            else {
+                CancelIoEx(vdd, &op);
+                status = GetOverlappedResult(vdd, &op, &bytes, TRUE) ? ERROR_SUCCESS : GetLastError();
+            }
+        }
+    }
+    CloseHandle(op.hEvent);
+    return status;
+}
+
 static void VddRemoveDisplay(HANDLE vdd, int index)
 {
-    // 16-bit BE index
-    UINT16 indexData = ((index & 0xFF) << 8) | ((index >> 8) & 0xFF);
-
-    VddIoControl(vdd, VDD_IOCTL_REMOVE, &indexData, sizeof(indexData));
+    VddTryRemoveDisplay(vdd, index);
     VddUpdate(vdd);
 }
 

@@ -201,6 +201,15 @@ void CaptureWarning(const char* tag, const char* format, ...) {
 }
 }
 #define CPPLOG_WARN(...) CaptureWarning(__VA_ARGS__)
+namespace parsec_vdd {
+int unplug_calls = 0;
+DWORD TestUnplug(HANDLE, int uid) {
+    CHECK(uid == 12);
+    ++unplug_calls;
+    return ERROR_SUCCESS;
+}
+}
+#define VddTryRemoveDisplay TestUnplug
 #define DesktopServiceInputClient TestDisplayService
 #define GetDisplayConfigBufferSizes TestBufferSizes
 #define QueryDisplayConfig TestQuery
@@ -211,6 +220,7 @@ void CaptureWarning(const char* tag, const char* format, ...) {
 #undef GetDisplayConfigBufferSizes
 #undef QueryDisplayConfig
 #undef DisplayConfigGetDeviceInfo
+#undef VddTryRemoveDisplay
 #undef SetDisplayConfig
 #undef DesktopServiceInputClient
 
@@ -537,6 +547,37 @@ public:
         CHECK(current_paths[0].sourceInfo.id == 7 && current_paths[1].sourceInfo.id == 7);
         CHECK(saved_modes.front().sourceMode.width == 2560 && active_modes.front().sourceMode.width == 3840);
         CHECK(!VirtualDisplayControl::HasPendingConfiguration());
+        // 实际终止入口：恢复错误仍拔本次屏，备份和所有权都结束；旧租约重复释放不再发 IO。
+        exclusive_created_uid = 12;
+        VirtualDisplayControl::has_backup_ = true;
+        VirtualDisplayControl::persistent_paths_ = clones;
+        apply_result = ERROR_GEN_FAILURE;
+        CHECK(!VirtualDisplayControl::FinishExclusiveDisplay(11));
+        CHECK(VirtualDisplayControl::HasPendingConfiguration() && parsec_vdd::unplug_calls == 0);
+        CHECK(VirtualDisplayControl::FinishExclusiveDisplay(12));
+        CHECK(!VirtualDisplayControl::HasPendingConfiguration() && exclusive_created_uid == -1);
+        CHECK(VirtualDisplayControl::persistent_paths_.empty() && VirtualDisplayControl::original_modes_.empty());
+        CHECK(!VirtualDisplayControl::FinishExclusiveDisplay(12) && parsec_vdd::unplug_calls == 1);
+        apply_result = ERROR_SUCCESS;
+        // 驱动拒绝第一次拔除；只有能再次确认同一 PnP 接入实例才允许重发。
+        const ExclusiveInstance original{"DISPLAY-instance-A", 42};
+        for (int scenario = 0; scenario < 4; ++scenario) {
+            int reads = 0, removes = 0;
+            const auto read = [&]() -> ExclusiveInstance {
+                if (++reads == 1 || scenario == 0) return original;
+                if (scenario == 1) return {original.path, 43};
+                if (scenario == 2) return {"DISPLAY-instance-B", 42};
+                return {};
+            };
+            UnplugExclusive(0, original, read, [&]() -> DWORD {
+                return ++removes == 1 ? ERROR_BUSY : ERROR_SUCCESS;
+            }, [] {});
+            CHECK(removes == (scenario == 0 ? 2 : 1));
+        }
+        int calls = 0;
+        CHECK(UnplugExclusive(0, original, [] { return ExclusiveInstance{"new", 50}; },
+            [&]() -> DWORD { ++calls; return ERROR_SUCCESS; }, [] {}));
+        CHECK(calls == 0);
         VirtualDisplayControl::displays_.clear();
     }
 };

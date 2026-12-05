@@ -944,6 +944,12 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
   }
 
   @override
+  Future<bool> finishWindowsExclusive(int uid) async =>
+      await methodChannel
+          .invokeMethod<bool>('finishWindowsExclusive', {'displayUid': uid}) ??
+      false;
+
+  @override
   Future<bool> removeDisplay(int displayUid) async {
     return await methodChannel.invokeMethod('removeDisplay', {
       'displayUid': displayUid,
