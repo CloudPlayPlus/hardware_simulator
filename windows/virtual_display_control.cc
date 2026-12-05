@@ -1567,9 +1567,13 @@ namespace {
 // 只替换已按监视器接口确认的目标。无法还原原路由时保留备份。
 bool ResolveRestoreTargets(std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
                            std::vector<DISPLAYCONFIG_MODE_INFO>& modes,
-                           const std::vector<std::wstring>& names) {
+                           const std::vector<std::wstring>& names, const char* phase = "preflight") {
+    (void)phase;
     if (names.empty()) return true;  // 旧版跨进程交接只携带 CCD 路径。
-    if (paths.size() != names.size()) return false;
+    if (paths.size() != names.size()) {
+        CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s reason=identity-count paths=%zu names=%zu", phase, paths.size(), names.size());
+        return false;
+    }
     std::vector<DISPLAYCONFIG_PATH_INFO> candidates;
     std::vector<DISPLAYCONFIG_MODE_INFO> candidate_modes;
     for (size_t i = 0; i < paths.size(); ++i) {
@@ -1583,21 +1587,32 @@ bool ResolveRestoreTargets(std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
             return p.targetInfo.targetAvailable && SameTarget(p.targetInfo, path.targetInfo);
         })) continue;
         const DISPLAYCONFIG_PATH_INFO* match = nullptr;
-        bool present = false;
+        const DISPLAYCONFIG_PATH_INFO* observed = nullptr;
         bool slot_in_use = false;
         for (const auto& p : candidates) {
             if (!p.targetInfo.targetAvailable) continue;
             slot_in_use |= SameTarget(p.targetInfo, path.targetInfo);
             if (_wcsicmp(TargetInterface(p.targetInfo).c_str(), name.c_str()) != 0) continue;
-            present = true;
+            observed = &p;
             if (p.sourceInfo.id != path.sourceInfo.id ||
                 p.sourceInfo.adapterId.HighPart != path.sourceInfo.adapterId.HighPart ||
                 p.sourceInfo.adapterId.LowPart != path.sourceInfo.adapterId.LowPart) continue;
-            if (match && !SameTarget(match->targetInfo, p.targetInfo)) return false;
+            if (match && !SameTarget(match->targetInfo, p.targetInfo)) {
+                CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s path=%zu reason=ambiguous-target targets=%u,%u", phase, i, match->targetInfo.id, p.targetInfo.id);
+                return false;
+            }
             match = &p;
         }
         if (!match) {
-            if (present || slot_in_use || (!current_name.empty() && !same_interface)) return false;
+            if (observed || slot_in_use || (!current_name.empty() && !same_interface)) {
+                CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s path=%zu reason=%s savedSource=%lx:%lx/%u savedTarget=%lx:%lx/%u observedSource=%lx:%lx/%u observedTarget=%lx:%lx/%u available=%d",
+                    phase, i, observed ? "source-route-changed" : "target-slot-reused",
+                    path.sourceInfo.adapterId.HighPart, path.sourceInfo.adapterId.LowPart, path.sourceInfo.id,
+                    path.targetInfo.adapterId.HighPart, path.targetInfo.adapterId.LowPart, path.targetInfo.id,
+                    observed ? observed->sourceInfo.adapterId.HighPart : 0L, observed ? observed->sourceInfo.adapterId.LowPart : 0UL, observed ? observed->sourceInfo.id : 0U,
+                    observed ? observed->targetInfo.adapterId.HighPart : 0L, observed ? observed->targetInfo.adapterId.LowPart : 0UL, observed ? observed->targetInfo.id : 0U, observed != nullptr);
+                return false;
+            }
             continue;  // 已脱离，留给 CCD 及单屏断开恢复逻辑处理。
         }
         path.targetInfo.adapterId = match->targetInfo.adapterId;
@@ -1609,6 +1624,56 @@ bool ResolveRestoreTargets(std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
             modes[index].id = path.targetInfo.id;
         }
     }
+    return true;
+}
+
+bool SingleClone(const std::vector<DISPLAYCONFIG_PATH_INFO>& paths) {
+    return paths.size() == 2 && paths[0].sourceInfo.id == paths[1].sourceInfo.id &&
+        SameAdapter(paths[0].sourceInfo.adapterId, paths[1].sourceInfo.adapterId) &&
+        paths[0].sourceInfo.modeInfoIdx == paths[1].sourceInfo.modeInfoIdx;
+}
+
+// 此处只准备一对有完整接口身份的复制屏。查询结果顺序可能随枚举变化。
+bool PlanMovedClone(const std::vector<DISPLAYCONFIG_PATH_INFO>& saved,
+                    const std::vector<DISPLAYCONFIG_MODE_INFO>& modes, const std::vector<std::wstring>& names,
+                    const char* phase, std::vector<DISPLAYCONFIG_PATH_INFO>& plan) {
+    (void)phase;
+    if (!SingleClone(saved) || !RestorableSnapshot(saved, modes) || names.size() != 2 ||
+        names[0].empty() || names[1].empty() || !_wcsicmp(names[0].c_str(), names[1].c_str())) return false;
+    std::vector<DISPLAYCONFIG_PATH_INFO> routes;
+    std::vector<DISPLAYCONFIG_MODE_INFO> unused;
+    if (!QueryLayout(QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE, routes, unused)) return false;
+    bool moved = false;
+    std::vector<DISPLAYCONFIG_PATH_INFO> pair;
+    for (size_t i = 0; i < saved.size(); ++i) {
+        const DISPLAYCONFIG_PATH_INFO* best = nullptr;
+        for (const auto& route : routes) {
+            if (!route.targetInfo.targetAvailable ||
+                _wcsicmp(TargetInterface(route.targetInfo).c_str(), names[i].c_str())) continue;
+            if (best && !SameTarget(route.targetInfo, best->targetInfo)) {
+                CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s path=%zu reason=clone-ambiguous-target target=%u other=%u",
+                    phase, i, best->targetInfo.id, route.targetInfo.id);
+                return false;
+            }
+            if (!best || (!(best->flags & DISPLAYCONFIG_PATH_ACTIVE) && (route.flags & DISPLAYCONFIG_PATH_ACTIVE))) best = &route;
+        }
+        if (!best || !(best->flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE)) {
+            CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s path=%zu reason=%s", phase, i,
+                best ? "clone-group-unsupported" : "clone-monitor-unavailable");
+            return false;
+        }
+        moved |= !SameAdapter(best->sourceInfo.adapterId, saved[i].sourceInfo.adapterId);
+        auto path = *best;
+        path.flags = DISPLAYCONFIG_PATH_ACTIVE | DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE;
+        path.sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        path.sourceInfo.cloneGroupId = 0;
+        path.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        path.targetInfo.refreshRate = {};
+        path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+        pair.push_back(path);
+    }
+    if (!moved) return false;
+    plan = std::move(pair);
     return true;
 }
 
@@ -1692,9 +1757,17 @@ bool RestoreWithFreshTiming(const std::vector<DISPLAYCONFIG_PATH_INFO>& saved,
         }
         return true;
     };
-    // Prove the driver can produce the requested layout before changing the desktop default.
-    if (apply(paths, sources, false) != ERROR_SUCCESS || !matches(QDC_ONLY_ACTIVE_PATHS)) return false;
-    return !persist || (apply(paths, sources, true) == ERROR_SUCCESS && matches(QDC_DATABASE_CURRENT));
+    for (const bool save : {false, true}) {
+        if (save && !persist) break;
+        const LONG status = apply(paths, sources, save);
+        if (status != ERROR_SUCCESS || !matches(save ? QDC_DATABASE_CURRENT : QDC_ONLY_ACTIVE_PATHS)) {
+            CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s step=%s reason=%s status=%ld paths=%zu",
+                persist ? "database" : "session", save ? "save" : "trial",
+                status == ERROR_SUCCESS ? "mode-readback" : "mode-apply", status, paths.size());
+            return false;
+        }
+    }
+    return true;
 }
 }
 
@@ -1725,28 +1798,111 @@ bool VirtualDisplayControl::RestoreDisplayConfiguration() {
     auto database_modes = persistent_modes_;
     auto session_paths = original_paths_;
     auto session_modes = original_modes_;
-    if (!ResolveRestoreTargets(database_paths, database_modes, persistent_backup_names) ||
-        !ResolveRestoreTargets(session_paths, session_modes, active_backup_names)) {
-        CPPLOG_WARN("DISPLAY_RESTORE", "saved monitor identity or route changed; keeping backups");
-        return false;
-    }
-    const auto restore = [&](const auto& paths, const auto& modes, const auto& names, bool persist) {
-        LONG result = apply(paths, modes, persist);
-        if (result == ERROR_INVALID_PARAMETER) {
-            const bool recovered = RestoreWithFreshTiming(paths, modes, names, persist, apply);
-            CPPLOG_WARN("DISPLAY_RESTORE", "restore status=87 persist=%d paths=%zu modes=%zu freshTiming=%d",
-                persist, paths.size(), modes.size(), recovered);
-            if (recovered) result = ERROR_SUCCESS;
-        }
-        return result;
+    // 两份快照先分别预检，避免因为第二份身份不明确就已改写默认桌面。
+    auto prepare = [](auto& paths, auto& modes, const auto& names, const char* phase, auto& plan) {
+        auto resolved = paths;
+        auto timings = modes;
+        if (!ResolveRestoreTargets(resolved, timings, names, phase))
+            return PlanMovedClone(paths, modes, names, phase, plan);
+        paths.swap(resolved);
+        modes.swap(timings);
+        return true;
     };
-    const LONG persisted = restore(database_paths, database_modes, persistent_backup_names, true);
+    std::vector<DISPLAYCONFIG_PATH_INFO> db_plan, session_plan;
+    if (!prepare(database_paths, database_modes, persistent_backup_names, "database", db_plan) ||
+        !prepare(session_paths, session_modes, active_backup_names, "session", session_plan)) return false;
+    const auto restore = [&](auto& paths, auto& modes, const auto& names, bool persist, auto& plan) -> LONG {
+        const char* phase = persist ? "database" : "session";
+        if (plan.empty()) {
+            LONG result = apply(paths, modes, persist);
+            if (result == ERROR_INVALID_PARAMETER) {
+                const bool recovered = RestoreWithFreshTiming(paths, modes, names, persist, apply);
+                CPPLOG_WARN("DISPLAY_RESTORE", "restore status=87 persist=%d paths=%zu modes=%zu freshTiming=%d",
+                    persist, paths.size(), modes.size(), recovered);
+                if (recovered) return ERROR_SUCCESS;
+            }
+            if ((result != ERROR_INVALID_PARAMETER && result != ERROR_BAD_CONFIGURATION) ||
+                !PlanMovedClone(paths, modes, names, phase, plan)) return result;
+        }
+        std::vector<DISPLAYCONFIG_PATH_INFO> previous, actual, previous_db;
+        std::vector<DISPLAYCONFIG_MODE_INFO> previous_modes, actual_modes, previous_db_modes;
+        bool attempted_save = false;
+        if (persist && (!QueryLayout(QDC_DATABASE_CURRENT, previous_db, previous_db_modes) ||
+            !RestorableSnapshot(previous_db, previous_db_modes))) {
+            CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s reason=clone-rollback-database-unavailable", phase);
+            return ERROR_BAD_CONFIGURATION;
+        }
+        if (!QueryLayout(QDC_ONLY_ACTIVE_PATHS, previous, previous_modes) ||
+            !RestorableSnapshot(previous, previous_modes)) return ERROR_BAD_CONFIGURATION;
+        const UINT32 flags = SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VIRTUAL_MODE_AWARE | SDC_ALLOW_CHANGES;
+        for (const UINT32 action : {SDC_VALIDATE, SDC_APPLY}) {
+            auto trial = plan;
+            for (size_t i = 0; i < trial.size(); ++i) {
+                if (_wcsicmp(TargetInterface(trial[i].targetInfo).c_str(), names[i].c_str())) {
+                    CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s path=%zu reason=clone-target-changed", phase, i);
+                    return ERROR_BAD_CONFIGURATION;
+                }
+            }
+            LONG status = SetDisplayConfig(static_cast<UINT32>(trial.size()), trial.data(), 0, nullptr, flags | action);
+            if (status != ERROR_SUCCESS) {
+                CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s reason=clone-%s status=%ld", phase,
+                    action == SDC_VALIDATE ? "validate" : "apply", status);
+                return status;
+            }
+        }
+        auto reject = [&](const char* reason) -> LONG {
+            const LONG db_status = attempted_save ? apply(previous_db, previous_db_modes, true) : ERROR_SUCCESS;
+            const LONG rollback = apply(previous, previous_modes, false);
+            CPPLOG_WARN("DISPLAY_RESTORE", "phase=%s reason=%s dbRollbackAttempted=%d dbRollbackStatus=%ld rollbackStatus=%ld",
+                phase, reason, attempted_save, db_status, rollback);
+            (void)reason; (void)db_status; (void)rollback;
+            return ERROR_BAD_CONFIGURATION;
+        };
+        if (!QueryLayout(QDC_ONLY_ACTIVE_PATHS, actual, actual_modes) || !RestorableSnapshot(actual, actual_modes) ||
+            !SingleClone(actual)) return reject("clone-readback-not-shared");
+        // 驱动可把虚拟屏重新挂回实体适配器。仅用当前确认的路由重建原模式。
+        auto rebound = paths;
+        auto rebound_modes = modes;
+        const auto identities = TargetInterfaces(actual);
+        for (size_t i = 0; i < paths.size(); ++i) {
+            auto found = std::find_if(identities.begin(), identities.end(), [&](const auto& id) {
+                return !_wcsicmp(id.c_str(), names[i].c_str());
+            });
+            if (found == identities.end()) return reject("clone-readback-identity");
+            const auto& live = actual[found - identities.begin()];
+            auto& p = rebound[i];
+            auto& source = rebound_modes[p.sourceInfo.modeInfoIdx];
+            source.adapterId = p.sourceInfo.adapterId = live.sourceInfo.adapterId;
+            source.id = p.sourceInfo.id = live.sourceInfo.id;
+            p.targetInfo.adapterId = live.targetInfo.adapterId;
+            p.targetInfo.id = live.targetInfo.id;
+            if (p.targetInfo.modeInfoIdx < rebound_modes.size()) {
+                auto& target = rebound_modes[p.targetInfo.modeInfoIdx];
+                target.adapterId = p.targetInfo.adapterId;
+                target.id = p.targetInfo.id;
+            }
+        }
+        auto apply_mode = [&](const auto& p, const auto& m, bool save) -> LONG {
+            attempted_save |= save;
+            return apply(p, m, save);
+        };
+        if (!RestoreWithFreshTiming(rebound, rebound_modes, names, persist, apply_mode)) return reject("clone-saved-mode");
+        paths.swap(rebound);
+        modes.swap(rebound_modes);
+        CPPLOG_INFO("DISPLAY_RESTORE", "phase=%s cross-adapter clone restored", phase);
+        return ERROR_SUCCESS;
+    };
+    const LONG persisted = restore(database_paths, database_modes, persistent_backup_names, true, db_plan);
     if (persisted != ERROR_SUCCESS) {
         CPPLOG_WARN("DISPLAY_RESTORE", "restore failed status=%ld persist=1; keeping backups", persisted);
         return false;
     }
-    if (!ResolveRestoreTargets(session_paths, session_modes, active_backup_names)) return false;
-    LONG result = restore(session_paths, session_modes, active_backup_names, false);
+    // 恢复默认桌面后重新枚举，试用计划中的路由不得跨拓扑变更复用。
+    session_plan.clear();
+    session_paths = original_paths_;
+    session_modes = original_modes_;
+    if (!prepare(session_paths, session_modes, active_backup_names, "session", session_plan)) return false;
+    LONG result = restore(session_paths, session_modes, active_backup_names, false, session_plan);
     bool disconnected = false;
     if (result == ERROR_BAD_CONFIGURATION && exclusive_created_uid >= 0 && original_paths_.size() == 1) {
         // DP 断电后目标可能消失，重新上电也可能使保存的目标时序失效。

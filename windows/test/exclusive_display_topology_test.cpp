@@ -25,6 +25,10 @@ LONG validation_result = ERROR_SUCCESS;
 int service_calls = 0;
 LONG service_status = ERROR_SUCCESS;
 bool reassigned_target = false;
+std::vector<DISPLAYCONFIG_PATH_INFO> clone_readback;
+std::vector<DISPLAYCONFIG_MODE_INFO> clone_modes;
+unsigned clone_trials = 0;
+bool wrong_clone = false;
 
 LONG WINAPI TestBufferSizes(UINT32 flags, UINT32* paths, UINT32* modes) {
     *paths = static_cast<UINT32>((flags == QDC_DATABASE_CURRENT ? saved_paths :
@@ -58,7 +62,7 @@ LONG WINAPI TestDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER* header) {
             wcscpy_s(name->monitorDevicePath, L"unrelated-monitor");
             return ERROR_SUCCESS;
         }
-        wcscpy_s(name->monitorDevicePath, header->adapterId.LowPart == 23 && header->id == 14
+        wcscpy_s(name->monitorDevicePath, (header->adapterId.LowPart == 23 && (header->id == 14 || header->id == 18)) || header->adapterId.LowPart == 44
             ? L"\\\\?\\display#psccdd0#5&0&uId256#{abc}"
             : L"\\\\?\\display#physical#5&0&UID256#{abc}");
         return ERROR_SUCCESS;
@@ -67,6 +71,29 @@ LONG WINAPI TestDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER* header) {
 }
 LONG WINAPI TestApply(UINT32 count, DISPLAYCONFIG_PATH_INFO* paths,
     UINT32 mode_count, DISPLAYCONFIG_MODE_INFO* modes, UINT32 flags) {
+    if (count == 2 && !clone_readback.empty() && !mode_count) {
+        CHECK(flags & SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        CHECK((flags & SDC_VIRTUAL_MODE_AWARE) && !(flags & SDC_SAVE_TO_DATABASE));
+        CHECK(paths[0].sourceInfo.sourceModeInfoIdx == DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID);
+        CHECK(paths[1].sourceInfo.sourceModeInfoIdx == DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID);
+        CHECK(paths[0].sourceInfo.cloneGroupId == paths[1].sourceInfo.cloneGroupId);
+        CHECK(paths[0].sourceInfo.cloneGroupId != DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID);
+        CHECK(paths[0].targetInfo.adapterId.LowPart == 0 && paths[1].targetInfo.adapterId.LowPart == 44);
+        if (flags & SDC_VALIDATE) return validation_result;
+        ++clone_trials;
+        current_paths = clone_readback;
+        active_modes = clone_modes;
+        if (wrong_clone) {
+            ++current_paths[1].sourceInfo.id;
+            auto mode = active_modes.front();
+            mode.id = current_paths[1].sourceInfo.id;
+            current_paths[1].sourceInfo.modeInfoIdx = static_cast<UINT32>(active_modes.size());
+            active_modes.push_back(mode);
+        } else {
+            available_paths = current_paths;
+        }
+        return ERROR_SUCCESS;
+    }
     if (flags & SDC_VALIDATE) {
         if (validation_result != ERROR_SUCCESS) return validation_result;
         CHECK(count == 1 && mode_count == 0);
@@ -398,6 +425,46 @@ public:
         CHECK(saved_paths[0].sourceInfo.modeInfoIdx == saved_paths[1].sourceInfo.modeInfoIdx);
         CHECK(saved_modes[0].sourceMode.width == 2560 && active_modes[0].sourceMode.width == 3840);
         reject_restore_timings = false;
+        // 独占时同一显示器接口仅在另一适配器上可用；复制成功后 Windows 重新暴露共享源。
+        invalid_temporary_timing = false;
+        auto moved = other;
+        moved.sourceInfo.adapterId.LowPart = moved.targetInfo.adapterId.LowPart = 44;
+        moved.targetInfo.id = 256;
+        auto present = physical;
+        moved.flags = present.flags = DISPLAYCONFIG_PATH_ACTIVE | DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE;
+        auto absent = other;
+        absent.targetInfo.targetAvailable = FALSE;
+        absent.flags = 0;
+        auto duplicate = moved;
+        ++duplicate.targetInfo.id;
+        available_paths = {present, absent, moved, duplicate};
+        current_paths = saved_paths = {physical};
+        active_modes = saved_modes = {source, target_mode};
+        clone_readback = clones;
+        clone_modes = {source, target_mode, other_mode};
+        clone_readback[1].targetInfo.id = clone_modes[2].id = 18;
+        VirtualDisplayControl::persistent_paths_ = VirtualDisplayControl::original_paths_ = clones;
+        VirtualDisplayControl::persistent_modes_ = VirtualDisplayControl::original_modes_ = {source, target_mode, other_mode};
+        VirtualDisplayControl::persistent_modes_[0].sourceMode.width = 2560;
+        persistent_backup_names = active_backup_names = TargetInterfaces(clones);
+        VirtualDisplayControl::has_backup_ = true;
+        CHECK(!VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(clone_trials == 0 && saved_paths.size() == 1);
+        available_paths.pop_back();
+        validation_result = ERROR_ACCESS_DENIED;
+        CHECK(!VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(clone_trials == 0 && saved_paths.size() == 1 && VirtualDisplayControl::HasPendingConfiguration());
+        validation_result = ERROR_SUCCESS;
+        wrong_clone = true;
+        CHECK(!VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(clone_trials == 1 && saved_paths.size() == 1 && current_paths.size() == 1);
+        CHECK(VirtualDisplayControl::HasPendingConfiguration());
+        wrong_clone = false;
+        CHECK(VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(clone_trials == 2 && saved_paths.size() == 2 && current_paths.size() == 2);
+        CHECK(saved_paths[1].targetInfo.id == 18 && current_paths[1].targetInfo.id == 18);
+        CHECK(saved_modes.front().sourceMode.width == 2560 && active_modes.front().sourceMode.width == 3840);
+        CHECK(!VirtualDisplayControl::HasPendingConfiguration());
         VirtualDisplayControl::displays_.clear();
     }
 };
