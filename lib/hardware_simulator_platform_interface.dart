@@ -525,6 +525,8 @@ abstract class HardwareSimulatorPlatform extends PlatformInterface {
     throw UnimplementedError('createDisplay() has not been implemented.');
   }
 
+  Future<bool> finishWindowsExclusive(int uid) => throw UnimplementedError();
+
   Future<bool> removeDisplay(int displayUid) {
     throw UnimplementedError('removeDisplay() has not been implemented.');
   }

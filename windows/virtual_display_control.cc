@@ -62,18 +62,31 @@ bool IsManagedDisplayClient() {
 }
 void ReleaseHandedDisplay(int uid) {
     if (!handed_display.present || handed_display.uid != static_cast<UINT32>(uid)) return;
-    try {
-        cloudplayplus::unattended::ExchangeDisplayHandoff(
-            cloudplayplus::unattended::Command::release_display, handed_display);
-        handed_display = {};
-        CPPLOG_INFO("VDD_HANDOFF", "released service custody uid=%d", uid);
-    } catch (const cloudplayplus::unattended::Error& error) {
-        CPPLOG_WARN("VDD_HANDOFF", "release custody failed uid=%d error=%lu", uid, error.code);
+    const auto ended = handed_display;
+    handed_display = {};
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        auto request = ended;
+        try {
+            cloudplayplus::unattended::ExchangeDisplayHandoff(
+                cloudplayplus::unattended::Command::release_display, request);
+            return;
+        } catch (const cloudplayplus::unattended::Error& error) {
+            CPPLOG_WARN("VDD_HANDOFF", "release custody uid=%d attempt=%d error=%lu", uid, attempt + 1, error.code);
+        }
     }
 }
 #endif
 
 // 只在本进程创建/领取的独占 UID 上使用目标路径，管理页仍可操作普通显示器。
+struct ExclusiveInstance {
+    std::string path;
+    uint64_t arrival = 0;
+    bool known() const { return !path.empty() && arrival != 0; }
+    bool same(const ExclusiveInstance& other) const {
+        return known() && arrival == other.arrival && !_stricmp(path.c_str(), other.path.c_str());
+    }
+};
+ExclusiveInstance exclusive_instance;
 int exclusive_created_uid = -1;
 VirtualDisplay::DisplayConfig exclusive_requested_mode;
 bool SetOwnedExclusiveMode(int uid, const VirtualDisplay::DisplayConfig& config);
@@ -290,7 +303,7 @@ static bool GetDeviceLastArrival(DEVINST dev_inst, FILETIME& last_arrival) {
         0
     );
     
-    if (cr == CR_SUCCESS) {
+    if (cr == CR_SUCCESS && propType == DEVPROP_TYPE_FILETIME && bufferSize == sizeof(fileTimeValue)) {
         last_arrival.dwLowDateTime = (DWORD)(fileTimeValue & 0xFFFFFFFF);
         last_arrival.dwHighDateTime = (DWORD)(fileTimeValue >> 32);
         return true;
@@ -298,6 +311,47 @@ static bool GetDeviceLastArrival(DEVINST dev_inst, FILETIME& last_arrival) {
     
     last_arrival.dwLowDateTime = 0;
     last_arrival.dwHighDateTime = 0;
+    return false;
+}
+
+// UID 是可复用的驱动槽位，PnP 实例和最近接入时间一起标识这一次插入。
+static ExclusiveInstance ReadExclusiveInstance(int uid) {
+    const std::string suffix = "&UID" + std::to_string(uid + 256);
+    const std::string prefix = "DISPLAY\\PSCCDD0\\";
+    ExclusiveInstance found;
+    for (const auto& path : GetDisplayPaths()) {
+        if (_strnicmp(path.c_str(), prefix.c_str(), prefix.size()) || path.size() < suffix.size() ||
+            _stricmp(path.c_str() + path.size() - suffix.size(), suffix.c_str())) continue;
+        DEVINST dev{};
+        FILETIME time{};
+        if (!GetDeviceInstance(path, dev)) continue;
+        if (found.known() || !GetDeviceLastArrival(dev, time)) return {};
+        found = {path, (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime};
+    }
+    return found;
+}
+
+template<class Read, class Remove, class Pause>
+bool UnplugExclusive(int uid, const ExclusiveInstance& created, Read read, Remove remove, Pause pause) {
+    auto first = read();
+    if (created.known() && first.known() && !created.same(first)) {
+        CPPLOG_WARN("DISPLAY_RESTORE", "exclusive unplug uid=%d skipped: device replaced", uid);
+        return true;
+    }
+    const auto& instance = created.known() ? created : first;
+    for (int attempt = 1; attempt <= 2; ++attempt) {
+        if (attempt > 1) {
+            pause();
+            if (!instance.same(read())) {
+                CPPLOG_WARN("DISPLAY_RESTORE", "exclusive unplug uid=%d retry skipped: identity unconfirmed", uid);
+                return false;
+            }
+        }
+        const DWORD status = remove();
+        if (status == ERROR_SUCCESS) return true;
+        CPPLOG_WARN("DISPLAY_RESTORE", "exclusive unplug uid=%d attempt=%d status=%lu", uid, attempt, status);
+        if (!instance.known()) break;
+    }
     return false;
 }
 
@@ -601,6 +655,7 @@ int VirtualDisplayControl::AddDisplay(bool exclusive, VirtualDisplay::DisplayCon
     if (vdd_index >= 0) {
         if (exclusive) {
             exclusive_created_uid = vdd_index;
+            exclusive_instance = ReadExclusiveInstance(vdd_index);
             exclusive_requested_mode = requested;
             return vdd_index;
         }
@@ -629,6 +684,36 @@ int VirtualDisplayControl::AddDisplay(bool exclusive, VirtualDisplay::DisplayCon
     }
 }
 
+bool VirtualDisplayControl::FinishExclusiveDisplay(int uid) {
+    // 同一平台调用内完成恢复、拔除及重试，不给新建或登录认领插入的机会。
+    if (uid < 0 || uid != exclusive_created_uid) return false;
+    const auto before = ReadExclusiveInstance(uid);
+    const auto instance = exclusive_instance.known() ? exclusive_instance : before;
+    bool removed = true;
+    if (!(instance.known() && before.known() && !instance.same(before))) {
+        bool restored = false;
+        try { restored = RestoreDisplayConfiguration(); }
+        catch (...) { /* 恢复异常同样不能阻止本次拔屏。 */ }
+        if (!restored) CPPLOG_WARN("DISPLAY_RESTORE", "terminal restore failed uid=%d; proceeding to unplug", uid);
+        removed = UnplugExclusive(uid, instance, [uid] { return ReadExclusiveInstance(uid); },
+            [uid] { return parsec_vdd::VddTryRemoveDisplay(vdd_handle_, uid); }, [] { Sleep(150); });
+    }
+    displays_.erase(std::remove_if(displays_.begin(), displays_.end(), [uid](const auto& display) {
+        return display && display->GetDisplayInfo().is_virtual && display->GetDisplayUid() == uid;
+    }), displays_.end());
+    ClearConfigurationBackup();
+    pre_insert_paths.clear();
+    pre_insert_modes.clear();
+    pre_insert_names.clear();
+    exclusive_created_uid = -1;
+    exclusive_instance = {};
+#if defined(CLOUDPLAYPLUS_SERVICE_CONSOLE_RECOVERY)
+    ReleaseHandedDisplay(uid);
+#endif
+    CPPLOG_INFO("DISPLAY_RESTORE", "exclusive cleanup uid=%d unpluggedOrReplaced=%d", uid, removed);
+    return removed;
+}
+
 bool VirtualDisplayControl::RemoveDisplay(int display_uid) {
     if (!initialized_ || vdd_handle_ == INVALID_HANDLE_VALUE) {
         std::cout << "Error: VirtualDisplayControl not initialized" << std::endl;
@@ -644,16 +729,9 @@ bool VirtualDisplayControl::RemoveDisplay(int display_uid) {
     
     const bool owned = display_uid >= 0 && display_uid == exclusive_created_uid;
     if (!owned && (it == displays_.end() || !(*it)->GetDisplayInfo().is_virtual)) return false;
-    parsec_vdd::VddRemoveDisplay(vdd_handle_, display_uid);
+    if (owned) return FinishExclusiveDisplay(display_uid);
+    if (parsec_vdd::VddTryRemoveDisplay(vdd_handle_, display_uid) != ERROR_SUCCESS) return false;
     if (it != displays_.end()) displays_.erase(it);
-    if (owned) {
-        exclusive_created_uid = -1;
-        pre_insert_paths.clear();
-        pre_insert_modes.clear();
-    }
-#if defined(CLOUDPLAYPLUS_SERVICE_CONSOLE_RECOVERY)
-    if (!has_backup_) ReleaseHandedDisplay(display_uid);
-#endif
     std::cout << "Virtual display removed: " << display_uid << std::endl;
     return true;
 }
@@ -1401,6 +1479,7 @@ bool ActivateExclusiveTarget(int uid, const std::function<bool()>& save_layout) 
 
 bool VirtualDisplayControl::VerifyExclusiveTarget(int uid) {
     if (uid < 0 || uid != exclusive_created_uid || !has_backup_) return false;
+    if (!exclusive_instance.known()) exclusive_instance = ReadExclusiveInstance(uid);
     std::wstring expected_source;
     for (const auto& display : displays_) {
         const auto& info = display->GetDisplayInfo();
@@ -2032,7 +2111,12 @@ bool VirtualDisplayControl::RestoreDisplayConfiguration() {
     }
     CPPLOG_INFO("DISPLAY_RESTORE", "display configuration restored");
     
-    // Clear the backup to prevent accidental double-restore
+    ClearConfigurationBackup();
+    return true;
+    });
+}
+
+void VirtualDisplayControl::ClearConfigurationBackup() {
     has_backup_ = false;
     active_backup_names.clear();
     persistent_backup_names.clear();
@@ -2040,9 +2124,6 @@ bool VirtualDisplayControl::RestoreDisplayConfiguration() {
     original_modes_.clear();
     persistent_paths_.clear();
     persistent_modes_.clear();
-    
-    return true;
-    });
 }
 
 bool VirtualDisplayControl::HasPendingConfiguration() {
@@ -2107,6 +2188,7 @@ bool VirtualDisplayControl::RecoverDisplayHandoff(int& uid, std::string& viewer,
         has_backup_ = true;
         handed_display = data;
         exclusive_created_uid = static_cast<int>(data.uid);
+        exclusive_instance = ReadExclusiveInstance(exclusive_created_uid);
         exclusive_requested_mode = {static_cast<int>(data.width), static_cast<int>(data.height),
                                     static_cast<int>(data.hz)};
     }

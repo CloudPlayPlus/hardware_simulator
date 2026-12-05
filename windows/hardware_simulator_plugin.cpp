@@ -2188,7 +2188,7 @@ void HardwareSimulatorPlugin::HandleMethodCall(
      } else {
          result->Error("NOT_INITIALIZED", "Parsec not initialized");
      }
-  } else if (method_call.method_name().compare("removeDisplay") == 0) {
+  } else if (method_call.method_name() == "removeDisplay" || method_call.method_name() == "finishWindowsExclusive") {
      auto displayId_iter = args->find(flutter::EncodableValue("displayUid"));
      if (displayId_iter == args->end()) {
          result->Error("MISSING_ARGUMENT", "Missing 'displayUid' argument");
@@ -2196,7 +2196,9 @@ void HardwareSimulatorPlugin::HandleMethodCall(
      }
      auto displayId = displayId_iter->second;
      if (VirtualDisplayControl::IsInitialized()) {
-        const bool removed = VirtualDisplayControl::RemoveDisplay(static_cast<int>(std::get<int>((displayId))));
+        const int uid = std::get<int>(displayId);
+        const bool removed = method_call.method_name() == "finishWindowsExclusive"
+            ? VirtualDisplayControl::FinishExclusiveDisplay(uid) : VirtualDisplayControl::RemoveDisplay(uid);
         result->Success(flutter::EncodableValue(removed));
      } else {
          result->Error("NOT_INITIALIZED", "Parsec not initialized");

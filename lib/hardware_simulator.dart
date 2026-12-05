@@ -573,6 +573,9 @@ class HardwareSimulator {
         .createDisplay(configs: configs, exclusive: exclusive);
   }
 
+  static Future<bool> finishWindowsExclusive(int uid) =>
+      HardwareSimulatorPlatform.instance.finishWindowsExclusive(uid);
+
   static Future<bool> removeDisplay(int displayUid) {
     return HardwareSimulatorPlatform.instance.removeDisplay(displayUid);
   }

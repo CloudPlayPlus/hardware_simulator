@@ -25,6 +25,7 @@ public:
     static int AddDisplay(bool exclusive = false,
         VirtualDisplay::DisplayConfig requested = {});
     static bool VerifyExclusiveTarget(int display_uid);
+    static bool FinishExclusiveDisplay(int uid);
     static bool RemoveDisplay(int display_uid);
 
     static int GetDisplayCount();
@@ -93,6 +94,7 @@ public:
     VirtualDisplayControl& operator=(const VirtualDisplayControl&) = delete;
 
 private:
+    static void ClearConfigurationBackup();
     friend class VirtualDisplayControlTestPeer;
     static bool initialized_;
     static HANDLE vdd_handle_;
