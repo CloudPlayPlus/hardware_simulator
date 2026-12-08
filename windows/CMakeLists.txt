@@ -42,6 +42,7 @@ list(APPEND PLUGIN_SOURCES
   "virtual_display.cc"
   "virtual_display.h"
   "virtual_display_control.cc"
+  "desktop_icon_layout.cpp"
   "virtual_display_control.h"
   "SmartKeyboardBlocker.cpp"
   "SmartKeyboardBlocker.h"
@@ -125,6 +126,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     "virtual_display_example.cc"
     "virtual_display.cc"
     "virtual_display_control.cc"
+    "desktop_icon_layout.cpp"
     "desktop_service_input_client.cpp"
   )
   

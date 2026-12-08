@@ -1,4 +1,5 @@
 #include "virtual_display_control.h"
+#include "desktop_icon_layout.h"
 #include "desktop_service_input_client.h"
 #include "cpp_log_shim.h"
 #include "input_desktop_operation.h"
@@ -89,6 +90,11 @@ struct ExclusiveInstance {
 ExclusiveInstance exclusive_instance;
 int exclusive_created_uid = -1;
 VirtualDisplay::DisplayConfig exclusive_requested_mode;
+desktop_icons::Snapshot exclusive_icons;
+bool RestoredActiveLayout(const std::vector<DISPLAYCONFIG_PATH_INFO>& expected,
+                          const std::vector<DISPLAYCONFIG_MODE_INFO>& expected_modes,
+                          const std::vector<std::wstring>& names);
+bool IsOnlyTarget(int uid, const std::wstring& expected_source);
 bool SetOwnedExclusiveMode(int uid, const VirtualDisplay::DisplayConfig& config);
 std::vector<DISPLAYCONFIG_PATH_INFO> pre_insert_paths;
 std::vector<DISPLAYCONFIG_MODE_INFO> pre_insert_modes;
@@ -632,6 +638,7 @@ void VirtualDisplayControl::Shutdown() {
     
     initialized_ = false;
     exclusive_created_uid = -1;
+    desktop_icons::Restore(exclusive_icons);
     pre_insert_paths.clear();
     pre_insert_modes.clear();
     displays_.clear();
@@ -651,10 +658,21 @@ int VirtualDisplayControl::AddDisplay(bool exclusive, VirtualDisplay::DisplayCon
             return true;
         }))) return -1;
 
+    desktop_icons::Snapshot icons;
+    if (exclusive && !pre_insert_paths.empty() && !IsSystemDisplayProcess()) {
+        icons = desktop_icons::Capture();
+        if (!icons.ordered.empty()) {
+            icons.original_layout_active = [paths = pre_insert_paths, modes = pre_insert_modes,
+                                            names = pre_insert_names] {
+                return RestoredActiveLayout(paths, modes, names);
+            };
+        }
+    }
     int vdd_index = parsec_vdd::VddAddDisplay(vdd_handle_);
     if (vdd_index >= 0) {
         if (exclusive) {
             exclusive_created_uid = vdd_index;
+            exclusive_icons = std::move(icons);
             exclusive_instance = ReadExclusiveInstance(vdd_index);
             exclusive_requested_mode = requested;
             return vdd_index;
@@ -711,6 +729,7 @@ bool VirtualDisplayControl::FinishExclusiveDisplay(int uid) {
     ReleaseHandedDisplay(uid);
 #endif
     CPPLOG_INFO("DISPLAY_RESTORE", "exclusive cleanup uid=%d unpluggedOrReplaced=%d", uid, removed);
+    desktop_icons::Restore(exclusive_icons);
     return removed;
 }
 
@@ -922,7 +941,18 @@ bool VirtualDisplayControl::CheckVddStatus() {
 
 bool VirtualDisplayControl::ChangeDisplaySettings(int display_uid, const VirtualDisplay::DisplayConfig& config) {
     if (display_uid >= 0 && display_uid == exclusive_created_uid) {
-        return RunDisplayOperationOnInputDesktop([&] { return SetOwnedExclusiveMode(display_uid, config); });
+        const bool applied = RunDisplayOperationOnInputDesktop([&] { return SetOwnedExclusiveMode(display_uid, config); });
+        if (applied) {
+            desktop_icons::Reflow(exclusive_icons, config.width, config.height, [&] {
+                DEVMODEW mode{};
+                mode.dmSize = sizeof(mode);
+                return IsOnlyTarget(display_uid, {}) &&
+                    EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) &&
+                    mode.dmPelsWidth == static_cast<DWORD>(config.width) &&
+                    mode.dmPelsHeight == static_cast<DWORD>(config.height);
+            });
+        }
+        return applied;
     }
     auto it = std::find_if(displays_.begin(), displays_.end(),
         [display_uid](const std::unique_ptr<VirtualDisplay>& display) {
