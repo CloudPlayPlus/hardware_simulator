@@ -94,6 +94,7 @@ public:
     VirtualDisplayControl& operator=(const VirtualDisplayControl&) = delete;
 
 private:
+    static bool RestoreDisplayTopology();
     static void ClearConfigurationBackup();
     friend class VirtualDisplayControlTestPeer;
     static bool initialized_;

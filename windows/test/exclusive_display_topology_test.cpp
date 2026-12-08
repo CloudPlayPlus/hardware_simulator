@@ -312,8 +312,10 @@ public:
         CHECK(!IsActive(0) && IsActive(1)); // 原 bug：保存布局仍启用实体屏。
         CHECK(!VirtualDisplayControl::SetPrimaryDisplayOnly(42));
 
+        exclusive_icons.applied_width = 1920;
         apply_result = ERROR_GEN_FAILURE;
         CHECK(!VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(exclusive_icons.applied_width == 1920);
         CHECK(VirtualDisplayControl::HasPendingConfiguration());
         ExitGameFullscreen();
         CHECK(!IsActive(0) && IsActive(1));
@@ -325,6 +327,7 @@ public:
         CHECK(saved_modes[0].sourceMode.width == 3840);
         fail_temporary = false;
         CHECK(VirtualDisplayControl::RestoreDisplayConfiguration());
+        CHECK(exclusive_icons.applied_width == 0);
         CHECK(!VirtualDisplayControl::HasPendingConfiguration());
         CHECK(IsActive(0) && IsActive(1));
         CHECK(active_modes[1].sourceMode.position.x == 1920);
