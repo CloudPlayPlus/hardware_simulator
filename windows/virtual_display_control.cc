@@ -622,7 +622,7 @@ bool VirtualDisplayControl::Initialize() {
 
 void VirtualDisplayControl::Shutdown() {
     // 先恢复，失败保留虚拟屏与备份供重试。
-    if (!RestoreDisplayConfiguration()) return;
+    if (!RestoreDisplayTopology()) return;
     if (!initialized_) {
         return;
     }
@@ -710,7 +710,7 @@ bool VirtualDisplayControl::FinishExclusiveDisplay(int uid) {
     bool removed = true;
     if (!(instance.known() && before.known() && !instance.same(before))) {
         bool restored = false;
-        try { restored = RestoreDisplayConfiguration(); }
+        try { restored = RestoreDisplayTopology(); }
         catch (...) { /* 恢复异常同样不能阻止本次拔屏。 */ }
         if (!restored) CPPLOG_WARN("DISPLAY_RESTORE", "terminal restore failed uid=%d; proceeding to unplug", uid);
         removed = UnplugExclusive(uid, instance, [uid] { return ReadExclusiveInstance(uid); },
@@ -1965,6 +1965,13 @@ bool RestoreWithFreshTiming(const std::vector<DISPLAYCONFIG_PATH_INFO>& saved,
 }
 
 bool VirtualDisplayControl::RestoreDisplayConfiguration() {
+    if (!has_backup_) return true;
+    if (!RestoreDisplayTopology()) return false;
+    desktop_icons::Restore(exclusive_icons);
+    return true;
+}
+
+bool VirtualDisplayControl::RestoreDisplayTopology() {
     return RunDisplayOperationOnInputDesktop([&] {
     
     if (!has_backup_) {
