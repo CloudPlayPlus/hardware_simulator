@@ -13,7 +13,9 @@ struct MacOSTouchContacts {
   private var slots = [Contact?](repeating: nil, count: capacity)
 
   mutating func update(id: Int, x: Double, y: Double, phase: MacOSTouchPhase) -> [UInt8]? {
-    guard x.isFinite, y.isFinite, (0...1).contains(x), (0...1).contains(y) else { return nil }
+    let validPosition = x.isFinite && y.isFinite && (0...1).contains(x) && (0...1).contains(y)
+    // 抬起不能因坐标越界而丢失；无效位置沿用该触点最后的有效坐标。
+    guard validPosition || phase == .up else { return nil }
     let existing = slots.firstIndex { $0?.id == id }
     let index: Int
     switch phase {
@@ -24,7 +26,9 @@ struct MacOSTouchContacts {
       guard let existing else { return nil }
       index = existing
     }
-    slots[index] = Contact(id: id, x: UInt16((x * 65535).rounded()), y: UInt16((y * 65535).rounded()))
+    if validPosition {
+      slots[index] = Contact(id: id, x: UInt16((x * 65535).rounded()), y: UInt16((y * 65535).rounded()))
+    }
     let bytes = report(releasing: phase == .up ? Set([index]) : [])
     if phase == .up { slots[index] = nil }
     return bytes

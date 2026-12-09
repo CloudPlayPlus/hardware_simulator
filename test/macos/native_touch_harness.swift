@@ -32,5 +32,15 @@ struct NativeTouchTests {
     precondition(other.update(id: 100, x: 0.1, y: 0.2, phase: .down)!.last == 1)
     precondition(contacts.releaseAll() == nil)
     precondition(other.releaseAll()!.last == 1)
+    // 拖出画面或收到无效坐标时，抬起仍必须释放已存在的触点。
+    for (x, y) in [(1.01, 0.5), (-0.1, 0.5), (Double.nan, 0.5), (0.5, Double.infinity)] {
+      var outside = MacOSTouchContacts()
+      let down = outside.update(id: 42, x: 0.25, y: 0.75, phase: .down)!
+      let up = outside.update(id: 42, x: x, y: y, phase: .up)
+      precondition(up != nil, "画面外抬起不能丢弃")
+      precondition(up![0] == 4 && up![1...5] == down[1...5])
+      precondition(outside.releaseAll() == nil)
+      precondition(outside.update(id: 42, x: 0.5, y: 0.5, phase: .down) != nil)
+    }
   }
 }
