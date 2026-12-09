@@ -923,7 +923,8 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
 
   @override
   Future<int> createGameController() async {
-    if (!Platform.isWindows && !Platform.isLinux) return -1;
+    if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS)
+      return -1;
     final gamepadId =
         await methodChannel.invokeMethod<int>('createGameController');
     return gamepadId!;
