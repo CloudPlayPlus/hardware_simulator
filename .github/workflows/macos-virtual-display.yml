@@ -32,6 +32,8 @@ jobs:
           xcrun swiftc -typecheck macos/Classes/MacOSInputCaptureRegistry.swift macos/Classes/MacOSSystemShortcutRouter.swift macos/Classes/MacOSSystemShortcutCapture.swift
           xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/MacOSTouchContacts.swift macos/Classes/MacOSNativeTouch.swift test/macos/native_touch_harness.swift -o "$RUNNER_TEMP/native-touch-test"
           "$RUNNER_TEMP/native-touch-test"
+          xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/MacOSVirtualGamepad.swift test/macos/gamepad_harness.swift -o "$RUNNER_TEMP/gamepad-test"
+          "$RUNNER_TEMP/gamepad-test"
           bash -n macos/VirtualDisplayHelper/test_mode_updates.sh
           xcrun clang -O2 -fobjc-arc -ObjC -mmacosx-version-min=14.0 \
             -Wall -Wextra -Werror \
