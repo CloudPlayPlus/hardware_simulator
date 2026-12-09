@@ -449,6 +449,24 @@ abstract class HardwareSimulatorPlatform extends PlatformInterface {
   }
 
   // Touch event simulation
+
+  /// 仅 macOS 27+：为会话准备绑定指定 CGDirectDisplayID 的虚拟触屏。
+  Future<bool> prepareMacOSNativeTouch(String owner, int screenId) async =>
+      false;
+
+  Future<bool> sendMacOSNativeTouch(
+    String owner, {
+    required int screenId,
+    required int touchId,
+    required double x,
+    required double y,
+    required String phase,
+  }) async =>
+      false;
+
+  Future<void> resetMacOSNativeTouch(String owner,
+      {bool dispose = false}) async {}
+
   Future<void> performTouchEvent(
     double x,
     double y,

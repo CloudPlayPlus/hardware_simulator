@@ -35,6 +35,26 @@ Android 11+ 在 `lockCursor` 时对 content View 请求
 原生接管由 `MacOSInputCaptureRegistry` 按ID注册/替换/注销，handler同步决定消费/放行。
 无新增周期检查或进程外助手；正常运行不记录逐键或逐次切源日志，仅保留状态与失败诊断。
 
+## macOS 原生触摸
+
+`prepareMacOSNativeTouch(owner, screenId)` 只在 macOS 27+ 准备虚拟 HID；`screenId` 是真实
+CGDirectDisplayID，`owner` 为 Session ID。需要辅助功能与已获 Apple 授权的 HID entitlement/profile。
+初始化失败返回 false，主应用通过既有 DataChannel 能力声明回退鼠标。26 及以下不创建设备。
+`sendMacOSNativeTouch` 接收 normalized 坐标和 down/move/up，`resetMacOSNativeTouch` 释放本会话触点，
+`dispose: true` 同时销毁设备。它们共享私有串行队列；正常逐帧输入不打印日志。
+
+纯报告/释放/26 系统门槛回归（不向系统注入触点）：
+
+```bash
+xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/MacOSTouchContacts.swift \
+  macos/Classes/MacOSNativeTouch.swift test/macos/native_touch_harness.swift \
+  -o /tmp/cloudplayplus-native-touch-test
+/tmp/cloudplayplus-native-touch-test
+flutter test test/macos_native_touch_channel_test.dart
+```
+
+27 的真实 AppKit 接收及 Store 沙箱支持仍需分别实机验收；编译和 HID 创建不代表触控可用。
+
 ## Windows 输入管道测试
 
 无需 Flutter 或 SYSTEM 权限，不会注入真实键鼠事件：

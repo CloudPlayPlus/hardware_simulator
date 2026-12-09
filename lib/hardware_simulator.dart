@@ -484,6 +484,27 @@ class HardwareSimulator {
     return HWMouse();
   }
 
+  /// 仅 macOS 27+：为会话准备绑定指定 CGDirectDisplayID 的虚拟触屏。
+  static Future<bool> prepareMacOSNativeTouch(String owner, int screenId) =>
+      HardwareSimulatorPlatform.instance
+          .prepareMacOSNativeTouch(owner, screenId);
+
+  static Future<bool> sendMacOSNativeTouch(
+    String owner, {
+    required int screenId,
+    required int touchId,
+    required double x,
+    required double y,
+    required String phase,
+  }) =>
+      HardwareSimulatorPlatform.instance.sendMacOSNativeTouch(owner,
+          screenId: screenId, touchId: touchId, x: x, y: y, phase: phase);
+
+  static Future<void> resetMacOSNativeTouch(String owner,
+          {bool dispose = false}) =>
+      HardwareSimulatorPlatform.instance
+          .resetMacOSNativeTouch(owner, dispose: dispose);
+
   static void performTouchEvent(
     double x,
     double y,
