@@ -810,6 +810,39 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
     };
   }
 
+  /// 仅 macOS 27+：为会话准备绑定指定 CGDirectDisplayID 的虚拟触屏。
+  @override
+  Future<bool> prepareMacOSNativeTouch(String owner, int screenId) async =>
+      await methodChannel.invokeMethod<bool>(
+          'prepareMacOSNativeTouch', {'owner': owner, 'screenId': screenId}) ??
+      false;
+
+  @override
+  Future<bool> sendMacOSNativeTouch(
+    String owner, {
+    required int screenId,
+    required int touchId,
+    required double x,
+    required double y,
+    required String phase,
+  }) async =>
+      await methodChannel.invokeMethod<bool>('sendMacOSNativeTouch', {
+        'owner': owner,
+        'screenId': screenId,
+        'touchId': touchId,
+        'x': x,
+        'y': y,
+        'phase': phase
+      }) ??
+      false;
+
+  @override
+  Future<void> resetMacOSNativeTouch(String owner,
+      {bool dispose = false}) async {
+    await methodChannel.invokeMethod<void>(
+        'resetMacOSNativeTouch', {'owner': owner, 'dispose': dispose});
+  }
+
   @override
   Future<void> performTouchEvent(
     double x,
