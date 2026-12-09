@@ -33,6 +33,8 @@ enum MacOSGamepadReport {
     bytes[6] |= bit(0x20)<<4 | bit(0x10)<<5 | bit(0x40)<<6 | bit(0x80)<<7
     bytes[7] = bit(0x400)
     bytes[8] = lt; bytes[9] = rt
+    // DS4 USB status[0]：bit 4 表示已接线，低四位 11 表示充满。
+    bytes[30] = 0x1b
     return bytes
   }
 }

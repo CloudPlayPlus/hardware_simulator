@@ -8,6 +8,8 @@ struct GamepadTests {
     let report = MacOSGamepadReport.encode("65529 127 255 -32768 32767 32767 -32768")!
     precondition(Array(report.prefix(10)) == [1,0,0,255,255,241,255,1,127,255])
     precondition(report.count == 64)
+    // DS4 USB 状态字节：首次中立报告和后续输入都应标为有线满电。
+    precondition(neutral[30] == 0x1b && report[30] == 0x1b)
     // 面键按物理位置映射到叉/圈/方块/三角，防止只测全按下而漏掉键位互换。
     for (button, face) in [(0x1000, 0x20), (0x2000, 0x40), (0x4000, 0x10), (0x8000, 0x80)] {
       let bytes = MacOSGamepadReport.encode("\(button) 0 0 0 0 0 0")!
