@@ -442,6 +442,8 @@ class HardwareSimulator {
   // ignore: constant_identifier_names
   static const int CURSOR_POSITION_CHANGED = 6;
 
+  static const int CURSOR_TOUCH_SUPPRESSED = 8;
+
   // hook_all means we stream cursor image including standard system cursor.
   static void addCursorImageUpdated(
       CursorImageUpdatedCallback callback, int callbackId, bool hookAll) {
