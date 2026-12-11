@@ -14,6 +14,7 @@ using CursorPositionCallback = std::function<void(int, int, double, double)>;
 #define CPP_CURSOR_UPDATED_IMAGE 4
 #define CPP_CURSOR_UPDATED_CACHED 5
 #define CPP_CURSOR_POSITION_CHANGED 6
+#define CPP_CURSOR_TOUCH_SUPPRESSED 8
 
 class CursorMonitor {
 public:

@@ -21,8 +21,7 @@ static std::map<long long, std::unordered_set<uint32_t>> cachedcursors;
 static std::map<long long, CursorChangedCallback> callbacks;
 static std::map<long long, bool> hookAllCursorImage;
 static std::map<long long, float> callbackSourceDevicePixelRatios;
-static bool lastCursorVisible = true;
-static bool hasLastCursorVisible = false;
+static std::optional<int> lastCursorVisibility;
 
 // Position monitoring callbacks and state
 static std::map<long long, CursorPositionCallback> positionCallbacks;
@@ -472,7 +471,7 @@ void SyncCursorImage() {
         return;
     }
     CURSORINFO ci = { sizeof(ci) };
-    if (!GetCursorInfo(&ci)) return;
+    if (!GetCursorInfo(&ci) || ci.hCursor == nullptr) return;
     if (!ShouldSyncCursorImage(ci.hCursor, lastHCursor)) {
         return;
     }
@@ -590,26 +589,26 @@ std::vector<uint8_t> CursorPositionPayload(float x, float y) {
     return outputArray;
 }
 
-std::optional<bool> IsCursorVisible() {
-    return ReadCursorVisibilitySnapshot();
-}
+// 新订阅始终收到快照；状态变化时同步给已经连接的订阅。
+void SyncCursorVisibility(std::optional<long long> new_callback_id = std::nullopt) {
+    const auto visibility = ReadCursorVisibilitySnapshot();
+    if (!visibility) return;
+    const bool changed = visibility != lastCursorVisibility;
+    if (!changed && !new_callback_id) return;
 
-void SyncCursorVisibility() {
-    const auto visible = IsCursorVisible();
-    if (!visible || (hasLastCursorVisible && *visible == lastCursorVisible)) {
-        return;
+    int screen_id = 0;
+    std::vector<uint8_t> position;
+    if (*visibility != CPP_CURSOR_TOUCH_SUPPRESSED) {
+        const auto mouse = GetMousePositionAndScreenId();
+        if (!mouse) return;
+        screen_id = mouse->screenId;
+        position = CursorPositionPayload(mouse->xPercent, mouse->yPercent);
     }
-
-    const auto mousePos = GetMousePositionAndScreenId();
-    if (!mousePos) return;
-    hasLastCursorVisible = true;
-    lastCursorVisible = *visible;
-    std::vector<uint8_t> positionBytes = CursorPositionPayload(mousePos->xPercent, mousePos->yPercent);
-    for (auto callback : callbacks) {
-        callback.second(
-            *visible ? CPP_CURSOR_VISIBLE : CPP_CURSOR_INVISIBLE,
-            mousePos->screenId,
-            positionBytes);
+    lastCursorVisibility = visibility;
+    for (const auto& entry : callbacks) {
+        if (changed || new_callback_id == entry.first) {
+            entry.second(*visibility, screen_id, position);
+        }
     }
 }
 
@@ -619,7 +618,7 @@ void CursorMonitor::syncNow() {
     }
 
     SyncCursorVisibility();
-    if (lastCursorVisible) {
+    if (lastCursorVisibility == CPP_CURSOR_VISIBLE) {
         SyncCursorImage();
     }
 }
@@ -636,19 +635,9 @@ void CursorChangedEventProc(HWINEVENTHOOK hook,
         switch (event) {
         case EVENT_OBJECT_HIDE:
         case EVENT_OBJECT_SHOW:
-        {
-            const auto mousePos = GetMousePositionAndScreenId();
-            if (!mousePos) break;
-            hasLastCursorVisible = true;
-            lastCursorVisible = event == EVENT_OBJECT_SHOW;
-            const auto positionBytes = CursorPositionPayload(mousePos->xPercent, mousePos->yPercent);
-            for (auto callback : callbacks) {
-                callback.second(lastCursorVisible ? CPP_CURSOR_VISIBLE : CPP_CURSOR_INVISIBLE,
-                                mousePos->screenId, positionBytes);
-            }
-            if (lastCursorVisible) SyncCursorImage();
+            // HIDE 也可能源于触摸。读取当前状态，同时滤除迟到的事件。
+            CursorMonitor::syncNow();
             break;
-        }
         case EVENT_OBJECT_NAMECHANGE:
         {
             SyncCursorImage();
@@ -656,7 +645,8 @@ void CursorChangedEventProc(HWINEVENTHOOK hook,
         }
         case EVENT_OBJECT_LOCATIONCHANGE:
         {
-            if (positionCallbacks.size() > 0) {
+            if (!positionCallbacks.empty() &&
+                ReadCursorVisibilitySnapshot() != CPP_CURSOR_TOUCH_SUPPRESSED) {
                 const auto mousePos = GetMousePositionAndScreenId();
                 if (!mousePos) break;
                 const auto currentPos = mousePos->position;
@@ -755,16 +745,7 @@ void CursorMonitor::startHook(CursorChangedCallback callback, long long callback
         }
     }
 
-    const auto visible = IsCursorVisible();
-    // 每个新订阅都需要当前显隐基线；重连的 Viewer 可能仍保留旧隐藏状态。
-    if (visible) {
-        const auto mousePos = GetMousePositionAndScreenId();
-        if (mousePos) {
-            const auto positionBytes = CursorPositionPayload(mousePos->xPercent, mousePos->yPercent);
-            callback(*visible ? CPP_CURSOR_VISIBLE : CPP_CURSOR_INVISIBLE,
-                mousePos->screenId, positionBytes);
-        }
-    }
+    SyncCursorVisibility(callback_id);
 }
 
 void CursorMonitor::endHook(long long callback_id) {
@@ -783,6 +764,7 @@ void CursorMonitor::startPositionHook(CursorPositionCallback callback, long long
         hasLastCursorPos = false;
     }
 
+    if (ReadCursorVisibilitySnapshot() == CPP_CURSOR_TOUCH_SUPPRESSED) return;
     const auto mousePos = GetMousePositionAndScreenId();
     if (!mousePos) return;
     if (wasEmpty) {

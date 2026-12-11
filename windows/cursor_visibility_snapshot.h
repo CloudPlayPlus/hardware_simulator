@@ -1,14 +1,13 @@
 #pragma once
 
-#include <windows.h>
+#include "cursor_monitor.h"
 #include <optional>
 
-inline std::optional<bool> ReadCursorVisibilitySnapshot(
+inline std::optional<int> ReadCursorVisibilitySnapshot(
     decltype(&GetCursorInfo) read_cursor_info = &GetCursorInfo) {
     CURSORINFO info{};
     info.cbSize = sizeof(info);
     if (!read_cursor_info(&info)) return std::nullopt;
-    // flags=0 同样是隐藏，不能只检查触摸/笔输入的 SUPPRESSED 标记。
-    return (info.flags & CURSOR_SHOWING) != 0 &&
-        (info.flags & CURSOR_SUPPRESSED) == 0;
+    if (info.flags & CURSOR_SUPPRESSED) return CPP_CURSOR_TOUCH_SUPPRESSED;
+    return (info.flags & CURSOR_SHOWING) ? CPP_CURSOR_VISIBLE : CPP_CURSOR_INVISIBLE;
 }
