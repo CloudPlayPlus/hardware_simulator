@@ -969,9 +969,11 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
   @override
   Future<int> createDisplay({
     bool exclusive = false,
+    bool retainModes = false,
     List<Map<String, dynamic>>? configs,
   }) async {
     return await methodChannel.invokeMethod('createDisplay', {
+      if (retainModes) 'retainModes': true,
       if (exclusive) 'exclusive': true,
       if (configs != null) 'configs': configs,
     });

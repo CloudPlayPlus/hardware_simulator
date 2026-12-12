@@ -48,6 +48,7 @@
 
 static CGVirtualDisplay *g_display = nil;
 static CGVirtualDisplayDescriptor *g_descriptor = nil;
+static CGVirtualDisplaySettings *g_retainedModes = nil;
 static volatile sig_atomic_t g_should_exit = 0;
 
 static void handleSignal(int signo) {
@@ -181,6 +182,9 @@ static BOOL applyTargetMode(CGVirtualDisplay *display,
                             int height,
                             int refreshRate) {
   if (display == nil || g_should_exit) return NO;
+  if (g_retainedModes != nil) {
+    return selectTargetMode(display.displayID, width, height, g_retainedModes.hiDPI != 0);
+  }
   BOOL preferHiDPI = width % 2 == 0 && height % 2 == 0;
   for (int attempt = preferHiDPI ? 0 : 1; attempt < 2; attempt++) {
     BOOL useHiDPI = attempt == 0;
@@ -274,6 +278,26 @@ int main(int argc, const char *argv[]) {
       return 1;
     }
 
+    int maxWidth = width, maxHeight = height;
+    if (argc > 6 && strcmp(argv[6], "--retain-modes") == 0) {
+      if (argc < 10 || argc > 22 || (argc - 7) % 3 != 0) return 1;
+      NSMutableArray *modes = [NSMutableArray array];
+      for (int i = 7; i < argc; i += 3) {
+        int w = 0, h = 0, hz = 0;
+        if (!parsePositiveInt(argv[i], &w) || !parsePositiveInt(argv[i+1], &h) ||
+            !parsePositiveInt(argv[i+2], &hz) || w > 7680 || h > 4320 ||
+            hz != refreshRate || w % 2 || h % 2) return 1;
+        CGVirtualDisplayMode *mode = [[CGVirtualDisplayMode alloc]
+            initWithWidth:w / 2 height:h / 2 refreshRate:hz];
+        if (!mode) return 1;
+        [modes addObject:mode];
+        maxWidth = MAX(w, maxWidth);
+        maxHeight = MAX(h, maxHeight);
+      }
+      g_retainedModes = [[CGVirtualDisplaySettings alloc] init];
+      g_retainedModes.hiDPI = 1;
+      g_retainedModes.modes = modes;
+    }
     signal(SIGTERM, handleSignal);
     signal(SIGINT, handleSignal);
     signal(SIGHUP, handleSignal);
@@ -291,8 +315,8 @@ int main(int argc, const char *argv[]) {
     // On macOS 26 the descriptor maximum becomes the preferred HiDPI backing
     // size. Keep it equal to the requested target; a larger catalog maximum
     // would silently start the display at that larger resolution instead.
-    descriptor.maxPixelsWide = (unsigned int)width;
-    descriptor.maxPixelsHigh = (unsigned int)height;
+    descriptor.maxPixelsWide = (unsigned int)maxWidth;
+    descriptor.maxPixelsHigh = (unsigned int)maxHeight;
     // Match the declared physical size to Retina density. A fixed 27-inch
     // descriptor makes 2448x1848 look like a low-DPI panel and macOS prefers
     // its 1x mode even when hiDPI is enabled.
@@ -312,7 +336,7 @@ int main(int argc, const char *argv[]) {
       });
     };
 
-    CGVirtualDisplaySettings *initialSettings =
+    CGVirtualDisplaySettings *initialSettings = g_retainedModes ?:
         targetModeSettings(width, height, refreshRate,
                            width % 2 == 0 && height % 2 == 0);
     __block CGVirtualDisplay *display = nil;
@@ -322,7 +346,7 @@ int main(int argc, const char *argv[]) {
       display = [[CGVirtualDisplay alloc] initWithDescriptor:descriptor];
       if (display != nil) {
         settingsApplied = initialSettings != nil && [display applySettings:initialSettings];
-        if (!settingsApplied) {
+        if (!settingsApplied && !g_retainedModes) {
           CGVirtualDisplaySettings *fallback =
               targetModeSettings(width, height, refreshRate, NO);
           settingsApplied = fallback != nil && [display applySettings:fallback];

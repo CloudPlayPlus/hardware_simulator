@@ -1914,7 +1914,8 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     width: Int,
     height: Int,
     refreshRate: Int,
-    configs: [MacVirtualDisplayConfig]? = nil
+    configs: [MacVirtualDisplayConfig]? = nil,
+    retainModes: Bool = false
   ) -> Int {
     guard macVirtualDisplayAvailable(), let helper = macHelperURL() else {
       return -1
@@ -1941,6 +1942,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
       "\(ProcessInfo.processInfo.processIdentifier)",
       "\(serial)",
     ]
+    if retainModes { arguments.append("--retain-modes") }
     arguments.append(contentsOf: displayConfigs.flatMap { config in
       [
         "\(config.width)",
@@ -5394,6 +5396,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     case "createDisplay":
       let args = call.arguments as? [String: Any]
       let rawConfigs = args?["configs"] as? [[String: Any]]
+      let retainModes = args?["retainModes"] as? Bool == true
       macVirtualDisplayQueue.async {
         let defaultConfig = self.macDefaultDisplayConfig()
         let primaryConfig =
@@ -5407,7 +5410,8 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
           width: primaryConfig.width,
           height: primaryConfig.height,
           refreshRate: primaryConfig.refreshRate,
-          configs: configs
+          configs: configs,
+          retainModes: retainModes
         )
         DispatchQueue.main.async { result(id) }
       }
