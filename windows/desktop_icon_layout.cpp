@@ -1,5 +1,7 @@
 #define STRICT_TYPED_ITEMIDS
 #include "desktop_icon_layout.h"
+#include "include/hardware_simulator/desktop_icon_order.h"
+#include "input_desktop_operation.h"
 #include "cpp_log_shim.h"
 #include <shlobj.h>
 #include <shlguid.h>
@@ -43,13 +45,25 @@ struct Item {
     Child child;
     POINT position;
 };
+
+BOOL CALLBACK CollectWorkArea(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info)) return FALSE;
+    auto& areas = *reinterpret_cast<WorkAreas*>(data);
+    const auto& r = info.rcWork;
+    areas[info.szDevice] = {r.left, r.top, r.right, r.bottom};
+    return TRUE;
+}
+
 struct Desktop {
     ComPtr<IFolderView> view;
     POINT spacing{};
     RECT work{};
+    WorkAreas areas;
     std::map<std::wstring, Item> items;
 
-    HRESULT Read() {
+    HRESULT Read(bool read_areas = false) {
         HRESULT hr = OpenDesktop(view);
         if (FAILED(hr)) return hr;
         hr = view->GetAutoArrange();
@@ -64,6 +78,8 @@ struct Desktop {
         if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &monitor)) return E_HANDLE;
         work = monitor.rcWork;
         MapWindowPoints(nullptr, hwnd, reinterpret_cast<POINT*>(&work), 2);
+        if (read_areas && (!EnumDisplayMonitors(nullptr, nullptr, CollectWorkArea,
+                reinterpret_cast<LPARAM>(&areas)) || areas.empty())) return E_HANDLE;
         ComPtr<IShellFolder> folder;
         ComPtr<IEnumIDList> list;
         if (FAILED(hr = view->GetFolder(IID_PPV_ARGS(&folder))) ||
@@ -153,22 +169,63 @@ bool SamePlan(const std::vector<Icon>& a, const std::vector<Icon>& b) {
         [](const auto& x, const auto& y) { return x.key == y.key && SamePoint(x.position, y.position); });
 }
 
-bool Position(const Snapshot& saved, bool restore, const std::function<bool()>& ready) {
-    const char* phase = restore ? "restore" : "reflow";
+// 普通模式切换保留 Explorer 为当前工作区分配的槽位，不用独占屏的单屏紧凑布局。
+std::vector<Icon> OrderPlan(const Snapshot& before, const Desktop& current, const Snapshot* original) {
+    if (before.areas.size() != current.areas.size()) return {};
+    for (const auto& area : before.areas)
+        if (!current.areas.count(area.first)) return {};
+
+    auto plan = Plan(before.ordered, current, true);
+    std::set<std::wstring> known;
+    for (const auto& icon : plan) known.insert(icon.key);
+    if (original && original->areas == current.areas && SamePoint(original->spacing, current.spacing)) {
+        auto exact = Plan(original->ordered, current, true);
+        // 如果有新文件占用了原位置，继续按现有槽位排列，避免图标重叠。
+        std::set<std::wstring> returning;
+        std::set<std::pair<LONG, LONG>> occupied;
+        for (const auto& icon : exact) {
+            returning.insert(icon.key);
+            occupied.emplace(icon.position.x, icon.position.y);
+        }
+        bool conflict = false;
+        for (const auto& item : current.items) {
+            const POINT p = item.second.position;
+            if (!returning.count(item.first) && occupied.count({p.x, p.y})) conflict = true;
+        }
+        auto next = exact.begin();
+        for (const auto& icon : plan) {
+            if (!returning.count(icon.key)) continue;
+            if (next->key != icon.key) { conflict = true; break; }
+            ++next;
+        }
+        if (!conflict && next == exact.end()) return exact;
+    }
+    size_t i = 0;
+    for (const auto& slot : Ordered(current))
+        if (known.count(slot.key)) plan[i++].position = slot.position;
+    return plan;
+}
+
+bool Position(const Snapshot& saved, bool restore, const std::function<bool()>& ready,
+              const Snapshot* original = nullptr) {
+    const bool order_only = !saved.areas.empty();
+    const char* phase = order_only ? "order" : restore ? "restore" : "reflow";
     (void)phase;
     std::vector<Icon> plan, previous_view;
     RECT previous_work{};
+    WorkAreas previous_areas;
     POINT previous_spacing{};
     HRESULT hr = S_FALSE;
     bool wrote = false;
     for (int attempt = 0; attempt < 8; ++attempt) {
-        if (attempt) Sleep(150);
+        if (attempt || order_only) Sleep(150);
         if (!ready()) { plan.clear(); previous_view.clear(); continue; }
         Desktop desktop;
-        hr = desktop.Read();
+        hr = desktop.Read(order_only);
         if (FAILED(hr)) break;
         auto observed = Ordered(desktop);
         const bool geometry_changed = !EqualRect(&previous_work, &desktop.work) ||
+                                      previous_areas != desktop.areas ||
                                       !SamePoint(previous_spacing, desktop.spacing);
         if (geometry_changed || (!restore && plan.size() != desktop.items.size()) ||
             std::any_of(plan.begin(), plan.end(), [&](const auto& icon) { return !desktop.items.count(icon.key); })) {
@@ -176,12 +233,14 @@ bool Position(const Snapshot& saved, bool restore, const std::function<bool()>& 
         }
         if (geometry_changed || !SamePlan(previous_view, observed)) {
             previous_work = desktop.work;
+            previous_areas = desktop.areas;
             previous_spacing = desktop.spacing;
             previous_view = std::move(observed);
             continue;
         }
         if (plan.empty()) {
-            plan = Plan(saved.ordered, desktop, restore);
+            plan = order_only ? OrderPlan(saved, desktop, original) : Plan(saved.ordered, desktop, restore);
+            if (order_only && plan.empty()) return false;
             if (plan.empty()) {
                 CPPLOG_WARN("VDD_ICONS", "%s no fitting layout items=%zu work=%ldx%ld spacing=%ldx%ld",
                     phase, desktop.items.size(), desktop.work.right - desktop.work.left,
@@ -216,6 +275,23 @@ bool Position(const Snapshot& saved, bool restore, const std::function<bool()>& 
     return false;
 }
 }  // namespace
+
+Snapshot* CaptureOrder() {
+    if (IsSystemDisplayProcess()) return nullptr;
+    Desktop desktop;
+    if (FAILED(desktop.Read(true)) || desktop.items.empty()) return nullptr;
+    auto saved = std::make_unique<Snapshot>();
+    saved->ordered = Ordered(desktop);
+    saved->spacing = desktop.spacing;
+    saved->areas = std::move(desktop.areas);
+    return saved.release();
+}
+
+void FreeOrder(Snapshot* snapshot) { delete snapshot; }
+
+void RestoreOrder(const Snapshot* before, const Snapshot* original) {
+    if (before) Position(*before, true, [] { return true; }, original);
+}
 
 Snapshot Capture() {
     Desktop desktop;

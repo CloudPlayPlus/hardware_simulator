@@ -1,11 +1,14 @@
 #pragma once
 
 #include <windows.h>
+#include <array>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
 namespace desktop_icons {
+using WorkAreas = std::map<std::wstring, std::array<LONG, 4>>;
 struct Icon {
     std::wstring key;
     POINT position;
@@ -14,6 +17,8 @@ struct Icon {
 // 读取位置与写入位置都在登录用户的 Explorer 桌面视图内完成。
 struct Snapshot {
     std::vector<Icon> ordered;
+    WorkAreas areas;
+    POINT spacing{};
     std::function<bool()> original_layout_active;
     int applied_width = 0;
     int applied_height = 0;
