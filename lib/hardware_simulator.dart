@@ -590,10 +590,11 @@ class HardwareSimulator {
 
   static Future<int> createDisplay({
     bool exclusive = false,
+    bool retainModes = false,
     List<Map<String, dynamic>>? configs,
   }) {
-    return HardwareSimulatorPlatform.instance
-        .createDisplay(configs: configs, exclusive: exclusive);
+    return HardwareSimulatorPlatform.instance.createDisplay(
+        configs: configs, exclusive: exclusive, retainModes: retainModes);
   }
 
   static Future<bool> finishWindowsExclusive(int uid) =>

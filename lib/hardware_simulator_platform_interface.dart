@@ -538,6 +538,7 @@ abstract class HardwareSimulatorPlatform extends PlatformInterface {
 
   Future<int> createDisplay({
     bool exclusive = false,
+    bool retainModes = false,
     List<Map<String, dynamic>>? configs,
   }) {
     throw UnimplementedError('createDisplay() has not been implemented.');

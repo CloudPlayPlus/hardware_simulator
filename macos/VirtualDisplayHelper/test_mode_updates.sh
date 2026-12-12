@@ -122,4 +122,20 @@ sleep 2
 set_mode 1848 992 60
 assert_mode '1848x992/1848x992'
 
+# 默认模式目录超过五项；保留模式的 SET 要使用实际注册的刷新率。
+kill "$helper_pid"
+wait "$helper_pid"
+helper_pid=""
+"$helper" 1920 1080 60 "$PPID" "$((serial_num + 2))" --retain-modes \
+  1920 1080 60 1280 720 60 1600 900 60 1600 1200 60 1920 1200 60 2560 1440 60 \
+  <&3 >&4 2>"$helper_log" &
+helper_pid=$!
+IFS= read -r -t 10 display_id <&4
+[[ "$display_id" =~ ^[1-9][0-9]*$ ]]
+set_mode 1920 1080 60
+printf 'SET 1920 1080 120\n' >&3
+IFS= read -r -t 8 response <&4
+[[ "$response" == "ERR" ]]
+assert_mode '960x540/1920x1080'
+
 echo "PASS: exact backing sizes, HiDPI/1x transitions and low-height creation"
