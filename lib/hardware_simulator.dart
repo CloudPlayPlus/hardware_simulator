@@ -3,6 +3,7 @@ import 'hardware_simulator_platform_interface.dart';
 export 'hardware_simulator_platform_interface.dart'
     show
         GamepadRumbleEvent,
+        IPhoneMouseEvent,
         DisplayCountChangedCallback,
         MacOSGlobeKeyProbeCallback,
         MacOSGlobeKeyProbeStatusCallback,
@@ -267,6 +268,9 @@ class HardwareSimulator {
   /// Native confirmation/revocation where capture is asynchronous.
   static Stream<bool> get pointerCaptureChanges =>
       HardwareSimulatorPlatform.instance.pointerCaptureChanges;
+
+  static Stream<IPhoneMouseEvent> get iPhoneMouseChanges =>
+      HardwareSimulatorPlatform.instance.iPhoneMouseChanges;
 
   static Future<void> lockCursor({int nativeRelativeSender = 0}) async {
     cursorlocked = true;

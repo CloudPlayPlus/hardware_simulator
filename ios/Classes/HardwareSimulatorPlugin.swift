@@ -114,28 +114,44 @@ extension UIView: UIPointerInteractionDelegate {
 
 public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     private var channel: FlutterMethodChannel?
+    private weak var flutterController: FlutterViewController?
+    private var mouseObservers: [NSObjectProtocol] = []
+    private let isPhone: Bool = {
+        if #available(iOS 14.0, *), ProcessInfo.processInfo.isiOSAppOnMac { return false }
+        return UIDevice.current.userInterfaceIdiom == .phone
+    }()
+    private var capture = IOSMouseCapture()
+    private var phoneHover: UIGestureRecognizer?
     private var mouseConnectObserver: NSObjectProtocol?
     private var mouseDisconnectObserver: NSObjectProtocol?
-    private var accumulatedDeltaX: Float = 0
-    private var accumulatedDeltaY: Float = 0
-    
+
     public static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(name: "hardware_simulator", binaryMessenger: registrar.messenger())
         let instance = HardwareSimulatorPlugin()
         instance.channel = channel
         registrar.addMethodCallDelegate(instance, channel: channel)
-        
-        instance.startTrackingMouse()
+        if instance.isPhone {
+            instance.flutterController = registrar.viewController as? FlutterViewController
+            if #available(iOS 14.0, *) { _ = GCMouse.mice() }
+        } else {
+            // iPadOS 沿用原有的全程监听和 UIKit 指针锁定。
+            instance.startTrackingMouse()
+        }
     }
-    
+
     private func controller() -> HomeIndicatorAwareFlutterViewController? {
-      guard let window = UIApplication.shared.keyWindow else { print("no window"); return nil }
-      guard let rvc = window.rootViewController else { print("no rvc"); return nil }
-      if let rvc = rvc as? HomeIndicatorAwareFlutterViewController { return rvc }
-      guard let fvc = findFlutterViewController(from: rvc) else { return nil }
-      object_setClass(fvc, HomeIndicatorAwareFlutterViewController.self)
-      let newController = fvc as! HomeIndicatorAwareFlutterViewController
-      return newController
+        let fvc: FlutterViewController?
+        if isPhone, let viewer = flutterController {
+            fvc = viewer
+        } else if let root = UIApplication.shared.keyWindow?.rootViewController {
+            fvc = findFlutterViewController(from: root)
+        } else {
+            return nil
+        }
+        guard let fvc = fvc else { return nil }
+        if let controller = fvc as? HomeIndicatorAwareFlutterViewController { return controller }
+        object_setClass(fvc, HomeIndicatorAwareFlutterViewController.self)
+        return fvc as? HomeIndicatorAwareFlutterViewController
     }
 
     private func findFlutterViewController(from controller: UIViewController) -> FlutterViewController? {
@@ -160,7 +176,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
             result("iOS " + UIDevice.current.systemVersion)
         case "isMouseConnected":
             if #available(iOS 14.0, *) {
-              result(!GCMouse.mice().isEmpty)
+                return result(!GCMouse.mice().isEmpty)
             }
             result(false)
         case "addCursorMoved":
@@ -169,29 +185,148 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
             result(nil)
         case "addCursorScroll":
             result(nil)
-        case "lockCursor":
+        case "lockCursor", "unlockCursor":
             if #available(iOS 14.0, *) {
-                if let controller = controller() {
-                    controller.setLockCursor(newValue:true)
-                    controller.setHidingHomeIndicator(newValue: true)
-                    controller.setDeferredEdges(newValue: UIRectEdge.all)
+                let enabled = call.method == "lockCursor"
+                let viewer = controller()
+                if isPhone {
+                    setCapture(enabled, view: viewer?.view)
+                } else {
+                    viewer?.setLockCursor(newValue: enabled)
                 }
-            }
-            result(nil)
-        case "unlockCursor":
-            if #available(iOS 14.0, *) {
-                if let controller = controller() {
-                    controller.setLockCursor(newValue:false)
-                    controller.setHidingHomeIndicator(newValue: false)
-                    controller.setDeferredEdges(newValue: UIRectEdge.init(rawValue: 0))
-                }
+                viewer?.setHidingHomeIndicator(newValue: enabled)
+                viewer?.setDeferredEdges(newValue: enabled ? .all : [])
             }
             result(nil)
         default:
             result(FlutterMethodNotImplemented)
         }
     }
-    
+
+    deinit {
+        for observer in mouseObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    @available(iOS 14.0, *)
+    private func setCapture(_ enabled: Bool, view: UIView?) {
+        capture.requested = enabled
+        if let hover = phoneHover {
+            hover.view?.removeGestureRecognizer(hover)
+            phoneHover = nil
+        }
+        if enabled, let view = view {
+            let hover = UIHoverGestureRecognizer(target: self, action: #selector(trackPhonePointer(_:)))
+            hover.cancelsTouchesInView = false
+            view.addGestureRecognizer(hover)
+            phoneHover = hover
+        }
+        if enabled {
+            if mouseObservers.isEmpty {
+                mouseObservers.append(NotificationCenter.default.addObserver(
+                    forName: UIAccessibility.assistiveTouchStatusDidChangeNotification,
+                    object: nil, queue: .main
+                ) { [weak self] _ in
+                    self?.capture.receivedHover = false
+                    self?.publishPhoneMouseState()
+                })
+                // 在鼠标成为当前设备时重新检查输入配置。
+                for name in [Notification.Name.GCMouseDidConnect, .GCMouseDidBecomeCurrent, .GCMouseDidDisconnect] {
+                    let token = NotificationCenter.default.addObserver(
+                        forName: name, object: nil, queue: .main
+                    ) { [weak self] note in
+                        guard let self = self, self.capture.requested,
+                              let mouse = note.object as? GCMouse else { return }
+                        if note.name == .GCMouseDidDisconnect {
+                            self.unregisterPhoneMouseCallbacks(mouse)
+                        } else {
+                            self.registerPhoneMouseCallbacks(mouse)
+                        }
+                        self.publishPhoneMouseState()
+                    }
+                    mouseObservers.append(token)
+                }
+            }
+            for mouse in GCMouse.mice() { registerPhoneMouseCallbacks(mouse) }
+            if let current = GCMouse.current, !capture.accepts(ObjectIdentifier(current)) {
+                registerPhoneMouseCallbacks(current)
+            }
+        } else {
+            for observer in mouseObservers { NotificationCenter.default.removeObserver(observer) }
+            mouseObservers.removeAll()
+            for mouse in GCMouse.mice() { unregisterPhoneMouseCallbacks(mouse) }
+        }
+        publishPhoneMouseState()
+    }
+
+    // 与检测器相同，直接获取辅助触控指针在 Flutter 视图中的逻辑点坐标。
+    @available(iOS 14.0, *)
+    @objc private func trackPhonePointer(_ hover: UIHoverGestureRecognizer) {
+        guard hover === phoneHover,
+              hover.state == .began || hover.state == .changed,
+              capture.recordHover() else { return }
+        let point = hover.location(in: hover.view)
+        channel?.invokeMethod("onIPhoneMousePosition", arguments: [
+            "x": Double(point.x), "y": Double(point.y)
+        ])
+    }
+
+    private func publishPhoneMouseState() {
+        channel?.invokeMethod("onIPhoneMouseChanged", arguments: [
+            "available": capture.hasMouse || capture.receivedHover,
+            "assistive": capture.receivedHover || (capture.hasMouse && UIAccessibility.isAssistiveTouchRunning)
+        ])
+    }
+
+    private func sendButton(_ button: Int, pressed: Bool) {
+        channel?.invokeMethod("onCursorButton", arguments: ["buttonId": button, "isDown": pressed])
+    }
+
+    @available(iOS 14.0, *)
+    private func buttons(_ input: GCMouseInput) -> [GCControllerButtonInput?] {
+        var result: [GCControllerButtonInput?] = [input.leftButton, input.middleButton, input.rightButton]
+        if let auxiliary = input.auxiliaryButtons {
+            result.append(contentsOf: auxiliary.prefix(2).map { Optional($0) })
+        }
+        return result
+    }
+
+    @available(iOS 14.0, *)
+    private func registerPhoneMouseCallbacks(_ mouse: GCMouse) {
+        guard let input = mouse.mouseInput else { return }
+        let id = ObjectIdentifier(mouse)
+        capture.connect(id)
+        mouse.handlerQueue = .main
+        input.mouseMovedHandler = { [weak self] _, dx, dy in
+            guard let self = self, self.capture.accepts(id), dx != 0 || dy != 0 else { return }
+            self.channel?.invokeMethod("onCursorMoved", arguments: ["dx": Double(dx), "dy": -Double(dy)])
+        }
+
+        for (index, button) in buttons(input).enumerated() {
+            let buttonID = index + 1
+            button?.pressedChangedHandler = { [weak self] _, _, pressed in
+                guard let self = self, self.capture.update(id, button: buttonID, pressed: pressed) else { return }
+                self.sendButton(buttonID, pressed: pressed)
+            }
+        }
+
+        input.scroll.valueChangedHandler = { [weak self] _, x, y in
+            guard let self = self, self.capture.accepts(id), x != 0 || y != 0 else { return }
+            let delta = IOSMouseCapture.scroll(x: x, y: y)
+            self.channel?.invokeMethod("onCursorScroll", arguments: ["dx": delta.dx, "dy": delta.dy])
+        }
+    }
+
+    @available(iOS 14.0, *)
+    private func unregisterPhoneMouseCallbacks(_ mouse: GCMouse) {
+        for button in capture.disconnect(ObjectIdentifier(mouse)) {
+            sendButton(button, pressed: false)
+        }
+        guard let input = mouse.mouseInput else { return }
+        input.mouseMovedHandler = nil
+        for button in buttons(input) { button?.pressedChangedHandler = nil }
+        input.scroll.valueChangedHandler = nil
+    }
+
     private func startTrackingMouse() {
         if #available(iOS 14.0, *) {
             mouseConnectObserver = NotificationCenter.default.addObserver(

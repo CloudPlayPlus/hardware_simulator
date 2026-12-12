@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'dart:typed_data';
+import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
@@ -8,6 +9,7 @@ import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'hardware_simulator_method_channel.dart';
 import 'display_data.dart';
 
+typedef IPhoneMouseEvent = ({bool available, bool assistive, Offset? position});
 typedef CursorMovedCallback = void Function(double x, double y);
 typedef CursorPressedCallback = void Function(int button, bool isDown);
 typedef KeyboardPressedCallback = void Function(int button, bool isDown);
@@ -180,6 +182,9 @@ abstract class HardwareSimulatorPlatform extends PlatformInterface {
 
   /// Native confirmation/revocation where capture is asynchronous.
   Stream<bool> get pointerCaptureChanges => const Stream.empty();
+
+  /// 仅 iPhone 发送鼠标连接状态和系统指针在 Flutter 视图中的坐标。
+  Stream<IPhoneMouseEvent> get iPhoneMouseChanges => const Stream.empty();
 
   Future<void> lockCursorWithRelativeSender(int handle) async {
     throw UnsupportedError('Native relative cursor sender is not supported');
