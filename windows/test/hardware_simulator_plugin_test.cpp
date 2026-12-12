@@ -10,6 +10,7 @@
 #include <variant>
 
 #include "hardware_simulator_plugin.h"
+#include "cursor_monitor.h"
 #include "trackpad_scroll_accumulator.h"
 #include "windows_editing_event_monitor.h"
 #include "windows_text_input_injector.h"
@@ -38,6 +39,67 @@ using flutter::MethodCall;
 using flutter::MethodResultFunctions;
 
 }  // namespace
+
+class RecordingMessenger : public flutter::BinaryMessenger {
+ public:
+  void Send(const std::string&, const uint8_t*, size_t,
+            flutter::BinaryReply) const override {
+    ++sent;
+    if (on_send) on_send();
+  }
+  void SetMessageHandler(const std::string&, flutter::BinaryMessageHandler) override {}
+  std::function<void()> on_send;
+  mutable int sent = 0;
+};
+
+TEST(HardwareSimulatorPlugin, DetachedEngineDropsEventsAndReleasesHooks) {
+  RecordingMessenger messenger;
+  bool available = true;
+  ASSERT_EQ(CursorMonitor::Global_HOOK, nullptr);
+  {
+    HardwareSimulatorPlugin plugin(&messenger, [&] { return available; });
+    const auto call = [&](const char* method, int id) {
+      EncodableMap args{
+          {EncodableValue("callbackID"), EncodableValue(id)},
+          {EncodableValue("hookAll"), EncodableValue(false)}};
+      bool success = false;
+      plugin.HandleMethodCall(
+          MethodCall(method, std::make_unique<EncodableValue>(args)),
+          std::make_unique<MethodResultFunctions<>>(
+              [&](const EncodableValue*) { success = true; }, nullptr, nullptr));
+      EXPECT_TRUE(success);
+    };
+    call("addDisplayCountChangedCallback", 101);
+    HardwareSimulatorPlugin::notifyDisplayCountChanged(2);
+    EXPECT_EQ(messenger.sent, 1);
+    call("hookCursorImage", 101);
+    call("hookCursorPosition", 101);
+    ASSERT_NE(CursorMonitor::Global_HOOK, nullptr);
+
+    // Simulate engine detachment inside an outstanding send. Nested callbacks
+    // must not use the channel, even before the plugin destructor starts.
+    messenger.sent = 0;
+    messenger.on_send = [&] {
+      if (!available) return;
+      available = false;
+      HardwareSimulatorPlugin::notifyDisplayCountChanged(1);
+      call("hookCursorImage", 102);
+      call("hookCursorPosition", 102);
+    };
+    plugin.OnKeyBlocked(VK_ESCAPE, true);
+    messenger.on_send = nullptr;
+    EXPECT_FALSE(available);
+    EXPECT_EQ(messenger.sent, 1);
+    messenger.sent = 0;
+    call("unhookCursorImage", 101);
+    call("unhookCursorPosition", 101);
+    EXPECT_NE(CursorMonitor::Global_HOOK, nullptr);
+    EXPECT_EQ(messenger.sent, 0);
+  }
+  EXPECT_EQ(CursorMonitor::Global_HOOK, nullptr);
+  HardwareSimulatorPlugin::notifyDisplayCountChanged(2);
+  EXPECT_EQ(messenger.sent, 0);
+}
 
 TEST(HardwareSimulatorPlugin, GetPlatformVersion) {
   HardwareSimulatorPlugin plugin;

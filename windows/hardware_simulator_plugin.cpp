@@ -1141,16 +1141,14 @@ void setDragWindowContents(bool enable) {
 
 // static
 void HardwareSimulatorPlugin::RegisterWithRegistrar(
-    flutter::PluginRegistrarWindows *registrar) {
-  auto channel =
-      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          registrar->messenger(), "hardware_simulator",
-          &flutter::StandardMethodCodec::GetInstance());
-
-  auto plugin = std::make_unique<HardwareSimulatorPlugin>();
+    flutter::PluginRegistrarWindows* registrar,
+    FlutterDesktopMessengerRef messenger) {
+  auto plugin = std::make_unique<HardwareSimulatorPlugin>(
+      registrar->messenger(), [messenger] {
+        return FlutterDesktopMessengerIsAvailable(messenger);
+      });
   auto plugin_pointer = plugin.get();
 
-  plugin->channel_ = std::move(channel);
   plugin->registrar_ = registrar;  // Save registrar reference
   if (auto *view = registrar->GetView()) {
     plugin->flutter_view_window_ = view->GetNativeWindow();
@@ -1199,7 +1197,29 @@ HardwareSimulatorPlugin::HardwareSimulatorPlugin() {
     memset(&locked_cursor_pos_, 0, sizeof(locked_cursor_pos_));
 }
 
+HardwareSimulatorPlugin::HardwareSimulatorPlugin(
+    flutter::BinaryMessenger* messenger, std::function<bool()> engine_available)
+    : HardwareSimulatorPlugin() {
+  engine_available_ = std::move(engine_available);
+  channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      messenger, "hardware_simulator", &flutter::StandardMethodCodec::GetInstance());
+}
+
+bool HardwareSimulatorPlugin::CanSendToFlutter() const {
+  // Platform-thread events can run after Flutter detaches its engine but
+  // before this plugin is destroyed. A live channel alone is insufficient.
+  return channel_ && engine_available_();
+}
+
 HardwareSimulatorPlugin::~HardwareSimulatorPlugin() {
+    // PeekMessageW below can dispatch out-of-context WinEvents synchronously.
+    // Disable sends first, then remove our callbacks before pumping messages.
+    channel_.reset();
+    for (int id : cursor_image_ids_) CursorMonitor::endHook(id);
+    for (int id : cursor_position_ids_) CursorMonitor::endPositionHook(id);
+    for (int id : display_callback_ids_) removeDisplayCountChangedCallback(id);
+    if (immersive_mode_enabled_) SetImmersiveMode(false);
+
     GameControllerManager::StopRumbleNotifications();
     if (rumble_proc_id_ && registrar_) registrar_->UnregisterTopLevelWindowProcDelegate(*rumble_proc_id_);
     if (rumble_window_ && rumble_message_id_) {
@@ -1322,7 +1342,7 @@ void HardwareSimulatorPlugin::QueueWindowsTextInputDecision(
 
 void HardwareSimulatorPlugin::SendWindowsTextInputDecision(
     const WindowsTextInputDecision& decision) {
-  if (!channel_) {
+  if (!CanSendToFlutter()) {
     return;
   }
   flutter::EncodableMap message;
@@ -1862,13 +1882,14 @@ void HardwareSimulatorPlugin::HandleMethodCall(
   } else if (method_call.method_name().compare("hookCursorImage") == 0) {
         auto callbackID = static_cast<int>(std::get<int>((args->find(flutter::EncodableValue("callbackID")))->second));
         auto hookAll = static_cast<bool>(std::get<bool>((args->find(flutter::EncodableValue("hookAll")))->second));
+        cursor_image_ids_.insert(callbackID);
         CursorMonitor::startHook([this, callbackID](int message, int msg_info, const std::vector<uint8_t>& cursorImage) {
             flutter::EncodableMap encoded_message;
             encoded_message[flutter::EncodableValue("callbackID")] = flutter::EncodableValue(callbackID);
             encoded_message[flutter::EncodableValue("message")] = flutter::EncodableValue(message);
             encoded_message[flutter::EncodableValue("msg_info")] = flutter::EncodableValue(msg_info);
             encoded_message[flutter::EncodableValue("cursorImage")] = flutter::EncodableValue(std::vector<uint8_t>(cursorImage.begin(), cursorImage.end()));
-            if (channel_) {
+            if (CanSendToFlutter()) {
                 channel_->InvokeMethod("onCursorImageMessage", 
                     std::make_unique<flutter::EncodableValue>(encoded_message));
             }
@@ -1876,10 +1897,12 @@ void HardwareSimulatorPlugin::HandleMethodCall(
         result->Success(nullptr);
   } else if (method_call.method_name().compare("unhookCursorImage") == 0) {
         auto callbackID = static_cast<int>(std::get<int>((args->find(flutter::EncodableValue("callbackID")))->second));
+        cursor_image_ids_.erase(callbackID);
         CursorMonitor::endHook(callbackID);
         result->Success(nullptr);
   } else if (method_call.method_name().compare("hookCursorPosition") == 0) {
         auto callbackID = static_cast<int>(std::get<int>((args->find(flutter::EncodableValue("callbackID")))->second));
+        cursor_position_ids_.insert(callbackID);
         CursorMonitor::startPositionHook([this, callbackID](int message, int screenId, double xPercent, double yPercent) {
             flutter::EncodableMap encoded_message;
             encoded_message[flutter::EncodableValue("callbackID")] = flutter::EncodableValue(callbackID);
@@ -1887,7 +1910,7 @@ void HardwareSimulatorPlugin::HandleMethodCall(
             encoded_message[flutter::EncodableValue("screenId")] = flutter::EncodableValue(screenId);
             encoded_message[flutter::EncodableValue("xPercent")] = flutter::EncodableValue(xPercent);
             encoded_message[flutter::EncodableValue("yPercent")] = flutter::EncodableValue(yPercent);
-            if (channel_) {
+            if (CanSendToFlutter()) {
                 channel_->InvokeMethod("onCursorPositionMessage", 
                     std::make_unique<flutter::EncodableValue>(encoded_message));
             }
@@ -1895,15 +1918,17 @@ void HardwareSimulatorPlugin::HandleMethodCall(
         result->Success(nullptr);
   } else if (method_call.method_name().compare("unhookCursorPosition") == 0) {
         auto callbackID = static_cast<int>(std::get<int>((args->find(flutter::EncodableValue("callbackID")))->second));
+        cursor_position_ids_.erase(callbackID);
         CursorMonitor::endPositionHook(callbackID);
         result->Success(nullptr);
   } else if (method_call.method_name().compare("addDisplayCountChangedCallback") == 0) {
         auto callbackID = static_cast<int>(std::get<int>((args->find(flutter::EncodableValue("callbackID")))->second));
+        display_callback_ids_.insert(callbackID);
         addDisplayCountChangedCallback([this, callbackID](int displayCount) {
             flutter::EncodableMap encoded_message;
             encoded_message[flutter::EncodableValue("callbackID")] = flutter::EncodableValue(callbackID);
             encoded_message[flutter::EncodableValue("displayCount")] = flutter::EncodableValue(displayCount);
-            if (channel_) {
+            if (CanSendToFlutter()) {
                 channel_->InvokeMethod("onDisplayCountChanged", 
                     std::make_unique<flutter::EncodableValue>(encoded_message));
             }
@@ -1911,6 +1936,7 @@ void HardwareSimulatorPlugin::HandleMethodCall(
         result->Success(nullptr);
   } else if (method_call.method_name().compare("removeDisplayCountChangedCallback") == 0) {
         auto callbackID = static_cast<int>(std::get<int>((args->find(flutter::EncodableValue("callbackID")))->second));
+        display_callback_ids_.erase(callbackID);
         removeDisplayCountChangedCallback(callbackID);
         result->Success(nullptr);
   } else if (method_call.method_name() == "subscribeGamepadRumble") {
@@ -1934,6 +1960,7 @@ void HardwareSimulatorPlugin::HandleMethodCall(
       rumble_proc_id_ = registrar_->RegisterTopLevelWindowProcDelegate(
           [this](HWND, UINT message, WPARAM cookie, LPARAM motors) -> std::optional<LRESULT> {
             if (message != rumble_message_id_) return std::nullopt;
+            if (!CanSendToFlutter()) return 0;
             int id = 0;
             int token = 0;
             if (!GameControllerManager::ResolveRumble(cookie, id, token)) return 0;
@@ -2495,7 +2522,7 @@ void HardwareSimulatorPlugin::SetImmersiveMode(bool enabled) {
 
 void HardwareSimulatorPlugin::OnKeyBlocked(const DWORD vk_code, bool isDown) {
     // Notify Dart layer via method channel that a key was blocked
-    if (channel_) {
+    if (CanSendToFlutter()) {
         flutter::EncodableMap message;
         message[flutter::EncodableValue("keyCode")] = flutter::EncodableValue(static_cast<int>(vk_code));
         message[flutter::EncodableValue("isDown")] = flutter::EncodableValue(isDown);
@@ -2652,7 +2679,7 @@ bool HardwareSimulatorPlugin::SubscribeToRawInputData() {
                         int deltaY = raw->data.mouse.lLastY;
                         
                         // Send mouse movement to Dart layer
-                        if (channel_) {
+                        if (CanSendToFlutter()) {
                             flutter::EncodableMap move_message;
                             move_message[flutter::EncodableValue("dx")] = flutter::EncodableValue(static_cast<double>(deltaX));
                             move_message[flutter::EncodableValue("dy")] = flutter::EncodableValue(static_cast<double>(deltaY));
