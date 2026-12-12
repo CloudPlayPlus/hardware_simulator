@@ -182,15 +182,19 @@ std::vector<Icon> OrderPlan(const Snapshot& before, const Desktop& current, cons
         auto exact = Plan(original->ordered, current, true);
         // 如果有新文件占用了原位置，继续按现有槽位排列，避免图标重叠。
         std::set<std::wstring> returning;
-        std::set<std::pair<LONG, LONG>> occupied;
-        for (const auto& icon : exact) {
-            returning.insert(icon.key);
-            occupied.emplace(icon.position.x, icon.position.y);
-        }
+        for (const auto& icon : exact) returning.insert(icon.key);
         bool conflict = false;
         for (const auto& item : current.items) {
+            if (returning.count(item.first)) continue;
+            // 未对齐网格时，新文件可能只偏移了几个像素。用当前图标间距判断占位范围。
             const POINT p = item.second.position;
-            if (!returning.count(item.first) && occupied.count({p.x, p.y})) conflict = true;
+            if (std::any_of(exact.begin(), exact.end(), [&](const Icon& icon) {
+                return std::abs(p.x - icon.position.x) < current.spacing.x &&
+                       std::abs(p.y - icon.position.y) < current.spacing.y;
+            })) {
+                conflict = true;
+                break;
+            }
         }
         auto next = exact.begin();
         for (const auto& icon : plan) {

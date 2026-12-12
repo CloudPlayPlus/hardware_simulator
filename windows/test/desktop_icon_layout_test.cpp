@@ -71,6 +71,10 @@ int main() {
     // 新增图标已经占据原位置，不重叠。
     target.items[L"new"].position = {10, 10};
     CHECK(SamePlan(reordered, OrderPlan(temporary, target, &before)));
+    target.items[L"new"].position = {11, 10};
+    CHECK(SamePlan(reordered, OrderPlan(temporary, target, &before)));
+    target.items[L"new"].position = {170, 90};
+    CHECK(SamePlan(restored, OrderPlan(temporary, target, &before)));
     target.areas.erase(L"left");
     CHECK(OrderPlan(temporary, target, &before).empty());
     std::cout << "desktop icon order and restore passed\n";
