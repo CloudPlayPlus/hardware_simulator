@@ -8,5 +8,6 @@ void HardwareSimulatorPluginCApiRegisterWithRegistrar(
     FlutterDesktopPluginRegistrarRef registrar) {
   hardware_simulator::HardwareSimulatorPlugin::RegisterWithRegistrar(
       flutter::PluginRegistrarManager::GetInstance()
-          ->GetRegistrar<flutter::PluginRegistrarWindows>(registrar));
+          ->GetRegistrar<flutter::PluginRegistrarWindows>(registrar),
+      FlutterDesktopPluginRegistrarGetMessenger(registrar));
 }

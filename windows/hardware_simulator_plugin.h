@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <windows.h>
 #include <vector>
@@ -36,9 +37,12 @@ std::optional<RECT> MonitorRectForScreenId(
 
 class HardwareSimulatorPlugin : public flutter::Plugin {
  public:
-  static void RegisterWithRegistrar(flutter::PluginRegistrarWindows *registrar);
+  static void RegisterWithRegistrar(flutter::PluginRegistrarWindows* registrar,
+                                    FlutterDesktopMessengerRef messenger);
 
   HardwareSimulatorPlugin();
+  HardwareSimulatorPlugin(flutter::BinaryMessenger* messenger,
+                          std::function<bool()> engine_available);
 
   virtual ~HardwareSimulatorPlugin();
 
@@ -79,6 +83,11 @@ class HardwareSimulatorPlugin : public flutter::Plugin {
   UINT rumble_message_id_ = 0;
   HWND rumble_window_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+  std::function<bool()> engine_available_;
+  bool CanSendToFlutter() const;
+  std::set<int> cursor_image_ids_;
+  std::set<int> cursor_position_ids_;
+  std::set<int> display_callback_ids_;
   std::unique_ptr<std::thread> monitor_thread_;
   std::unique_ptr<WindowsEditingEventMonitor> windows_editing_event_monitor_;
   std::mutex windows_editing_event_mutex_;
