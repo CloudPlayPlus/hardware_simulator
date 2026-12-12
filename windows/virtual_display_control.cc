@@ -1,5 +1,6 @@
 #include "virtual_display_control.h"
 #include "desktop_icon_layout.h"
+#include "include/hardware_simulator/desktop_icon_order.h"
 #include "desktop_service_input_client.h"
 #include "cpp_log_shim.h"
 #include "input_desktop_operation.h"
@@ -970,11 +971,20 @@ bool VirtualDisplayControl::ChangeDisplaySettings(int display_uid, const Virtual
         return false;
     }
     
+    const auto info = display->GetDisplayInfo();
+    const std::wstring device(info.device_name.begin(), info.device_name.end());
+    DEVMODEW current{};
+    current.dmSize = sizeof(current);
+    const bool resize = EnumDisplaySettingsW(device.c_str(), ENUM_CURRENT_SETTINGS, &current) &&
+        (current.dmPelsWidth != static_cast<DWORD>(config.width) ||
+         current.dmPelsHeight != static_cast<DWORD>(config.height));
+    desktop_icons::Order before(resize ? desktop_icons::CaptureOrder() : nullptr);
     if (!display->ChangeDisplaySettings(config)) {
         std::cout << "Error: Failed to change display settings" << std::endl;
         return false;
     }
 
+    desktop_icons::RestoreOrder(before.get());
     std::cout << "Display settings changed for UID: " << display_uid << std::endl;
     return true;
 }
