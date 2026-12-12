@@ -17,6 +17,7 @@ static size_t testModeHeight(CGDisplayModeRef mode) { (void)mode; return 496; }
 static size_t testPixelWidth(CGDisplayModeRef mode) { (void)mode; return 1848; }
 static size_t testPixelHeight(CGDisplayModeRef mode) { (void)mode; return 992; }
 static bool testModeUsable(CGDisplayModeRef mode) { (void)mode; return currentModeUsable; }
+static double testRefreshRate(CGDisplayModeRef mode) { (void)mode; return 60; }
 static void testModeRelease(CGDisplayModeRef mode) { CFRelease(mode); }
 
 static CGError testSetDisplayMode(CGDirectDisplayID displayID,
@@ -39,6 +40,7 @@ static CGError testSetDisplayMode(CGDirectDisplayID displayID,
 #define CGDisplayModeGetPixelWidth testPixelWidth
 #define CGDisplayModeGetPixelHeight testPixelHeight
 #define CGDisplayModeIsUsableForDesktopGUI testModeUsable
+#define CGDisplayModeGetRefreshRate testRefreshRate
 #define CGDisplayModeRelease testModeRelease
 #define main virtualDisplayHelperMain
 #import "CloudPlayPlusVirtualDisplayHelper.m"
@@ -48,10 +50,11 @@ static CGError testSetDisplayMode(CGDirectDisplayID displayID,
 int main(void) {
   @autoreleasepool {
     // 尺寸匹配但不可用于桌面的当前模式，不能被快速路径接受。
-    assert(!displayHasTargetMode(1, 1848, 992, YES));
+    assert(!displayHasTargetMode(1, 1848, 992, YES, 60));
     currentModeUsable = YES;
-    assert(displayHasTargetMode(1, 1848, 992, YES));
-    assert(!displayHasTargetMode(1, 1848, 992, NO));
+    assert(displayHasTargetMode(1, 1848, 992, YES, 60));
+    assert(!displayHasTargetMode(1, 1848, 992, NO, 60));
+    assert(!displayHasTargetMode(1, 1848, 992, YES, 120));
 
     allowSelection = dispatch_semaphore_create(0);
     selectionReturned = dispatch_semaphore_create(0);

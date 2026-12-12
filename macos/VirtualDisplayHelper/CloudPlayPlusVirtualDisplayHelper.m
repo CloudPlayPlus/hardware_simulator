@@ -94,19 +94,21 @@ static CGVirtualDisplaySettings *targetModeSettings(int width,
   return settings;
 }
 
-static BOOL displayHasTargetMode(CGDirectDisplayID displayID,
-                                 int width,
-                                 int height,
-                                 BOOL useHiDPI) {
-  int logicalWidth = useHiDPI ? width / 2 : width;
-  int logicalHeight = useHiDPI ? height / 2 : height;
+static BOOL matchesTargetMode(CGDisplayModeRef mode, int width, int height,
+                              BOOL useHiDPI, int refreshRate) {
+  return CGDisplayModeIsUsableForDesktopGUI(mode) &&
+         (int)CGDisplayModeGetWidth(mode) == (useHiDPI ? width / 2 : width) &&
+         (int)CGDisplayModeGetHeight(mode) == (useHiDPI ? height / 2 : height) &&
+         (int)CGDisplayModeGetPixelWidth(mode) == width &&
+         (int)CGDisplayModeGetPixelHeight(mode) == height &&
+         (!refreshRate || fabs(CGDisplayModeGetRefreshRate(mode) - refreshRate) < 0.01);
+}
+
+static BOOL displayHasTargetMode(CGDirectDisplayID displayID, int width,
+                                 int height, BOOL useHiDPI, int refreshRate) {
   CGDisplayModeRef mode = CGDisplayCopyDisplayMode(displayID);
   if (mode == NULL) return NO;
-  BOOL matches = CGDisplayModeIsUsableForDesktopGUI(mode) &&
-                 (int)CGDisplayModeGetWidth(mode) == logicalWidth &&
-                 (int)CGDisplayModeGetHeight(mode) == logicalHeight &&
-                 (int)CGDisplayModeGetPixelWidth(mode) == width &&
-                 (int)CGDisplayModeGetPixelHeight(mode) == height;
+  BOOL matches = matchesTargetMode(mode, width, height, useHiDPI, refreshRate);
   CGDisplayModeRelease(mode);
   return matches;
 }
@@ -133,10 +135,8 @@ static BOOL waitForModeSelection(CGDirectDisplayID displayID,
 static BOOL selectTargetMode(CGDirectDisplayID displayID,
                              int width,
                              int height,
-                             BOOL useHiDPI) {
-  if (displayHasTargetMode(displayID, width, height, useHiDPI)) return YES;
-  int logicalWidth = useHiDPI ? width / 2 : width;
-  int logicalHeight = useHiDPI ? height / 2 : height;
+                             BOOL useHiDPI, int refreshRate) {
+  if (displayHasTargetMode(displayID, width, height, useHiDPI, refreshRate)) return YES;
   NSDictionary *options =
       @{(NSString *)kCGDisplayShowDuplicateLowResolutionModes : @YES};
   CGDisplayModeRef selected = NULL;
@@ -148,11 +148,7 @@ static BOOL selectTargetMode(CGDirectDisplayID displayID,
       for (CFIndex i = 0; i < count; i++) {
         CGDisplayModeRef mode =
             (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
-        if (CGDisplayModeIsUsableForDesktopGUI(mode) &&
-            (int)CGDisplayModeGetWidth(mode) == logicalWidth &&
-            (int)CGDisplayModeGetHeight(mode) == logicalHeight &&
-            (int)CGDisplayModeGetPixelWidth(mode) == width &&
-            (int)CGDisplayModeGetPixelHeight(mode) == height) {
+        if (matchesTargetMode(mode, width, height, useHiDPI, refreshRate)) {
           selected = (CGDisplayModeRef)CFRetain(mode);
           break;
         }
@@ -170,10 +166,10 @@ static BOOL selectTargetMode(CGDirectDisplayID displayID,
   }
   // 返回值可能为 1001，但 WindowServer 仍会异步完成切换；核验实际 mode。
   while (NSProcessInfo.processInfo.systemUptime < deadline) {
-    if (displayHasTargetMode(displayID, width, height, useHiDPI)) return YES;
+    if (displayHasTargetMode(displayID, width, height, useHiDPI, refreshRate)) return YES;
     usleep(50000);
   }
-  return displayHasTargetMode(displayID, width, height, useHiDPI);
+  return displayHasTargetMode(displayID, width, height, useHiDPI, refreshRate);
 }
 
 // 每次请求重新优先尝试 HiDPI；不可用时保持像素尺寸，回退精确 1×。
@@ -183,7 +179,8 @@ static BOOL applyTargetMode(CGVirtualDisplay *display,
                             int refreshRate) {
   if (display == nil || g_should_exit) return NO;
   if (g_retainedModes != nil) {
-    return selectTargetMode(display.displayID, width, height, g_retainedModes.hiDPI != 0);
+    if (selectTargetMode(display.displayID, width, height, YES, refreshRate)) return YES;
+    return !g_should_exit && selectTargetMode(display.displayID, width, height, NO, refreshRate);
   }
   BOOL preferHiDPI = width % 2 == 0 && height % 2 == 0;
   for (int attempt = preferHiDPI ? 0 : 1; attempt < 2; attempt++) {
@@ -191,7 +188,7 @@ static BOOL applyTargetMode(CGVirtualDisplay *display,
     CGVirtualDisplaySettings *settings =
         targetModeSettings(width, height, refreshRate, useHiDPI);
     if (settings != nil && [display applySettings:settings] &&
-        selectTargetMode(display.displayID, width, height, useHiDPI)) {
+        selectTargetMode(display.displayID, width, height, useHiDPI, 0)) {
       return YES;
     }
     if (g_should_exit) return NO;
@@ -280,13 +277,13 @@ int main(int argc, const char *argv[]) {
 
     int maxWidth = width, maxHeight = height;
     if (argc > 6 && strcmp(argv[6], "--retain-modes") == 0) {
-      if (argc < 10 || argc > 22 || (argc - 7) % 3 != 0) return 1;
+      if (argc < 10 || (argc - 7) % 3 != 0) return 1;
       NSMutableArray *modes = [NSMutableArray array];
       for (int i = 7; i < argc; i += 3) {
         int w = 0, h = 0, hz = 0;
         if (!parsePositiveInt(argv[i], &w) || !parsePositiveInt(argv[i+1], &h) ||
             !parsePositiveInt(argv[i+2], &hz) || w > 7680 || h > 4320 ||
-            hz != refreshRate || w % 2 || h % 2) return 1;
+            w % 2 || h % 2) return 1;
         CGVirtualDisplayMode *mode = [[CGVirtualDisplayMode alloc]
             initWithWidth:w / 2 height:h / 2 refreshRate:hz];
         if (!mode) return 1;
