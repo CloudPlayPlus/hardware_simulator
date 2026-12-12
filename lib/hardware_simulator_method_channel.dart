@@ -62,6 +62,15 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
     return _pointerCaptureChanges.stream;
   }
 
+  final _iPhoneMouseChanges =
+      StreamController<IPhoneMouseEvent>.broadcast(sync: true);
+
+  @override
+  Stream<IPhoneMouseEvent> get iPhoneMouseChanges {
+    if (!isinitialized) init();
+    return _iPhoneMouseChanges.stream;
+  }
+
   void _handleLinuxPointerEvent(MethodCall call) {
     final args = call.arguments;
     if (args is! Map ||
@@ -89,6 +98,20 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
       if (call.method == 'onLinuxPointerCapture' ||
           call.method == 'onLinuxPointerMotion') {
         _handleLinuxPointerEvent(call);
+      } else if (call.method == 'onIPhoneMouseChanged') {
+        if (call.arguments
+            case {'available': bool available, 'assistive': bool assistive}) {
+          _iPhoneMouseChanges.add(
+              (available: available, assistive: assistive, position: null));
+        }
+      } else if (call.method == 'onIPhoneMousePosition') {
+        if (call.arguments case {'x': num x, 'y': num y}) {
+          _iPhoneMouseChanges.add((
+            available: true,
+            assistive: true,
+            position: Offset(x.toDouble(), y.toDouble())
+          ));
+        }
       } else if (call.method == 'onMacOSSystemShortcut') {
         final arguments = call.arguments;
         if (arguments is Map) {
