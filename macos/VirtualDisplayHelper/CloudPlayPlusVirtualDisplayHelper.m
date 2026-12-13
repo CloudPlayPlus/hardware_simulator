@@ -36,7 +36,7 @@
 @property(nonatomic) CGPoint redPrimary;
 @property(nonatomic) CGPoint greenPrimary;
 @property(nonatomic) CGPoint bluePrimary;
-@property(nonatomic, copy) void (^terminationHandler)(id, id);
+@property(nonatomic, copy) void (^terminationHandler)(void *, uintptr_t);
 - (void)setDispatchQueue:(dispatch_queue_t)queue;
 @end
 
@@ -52,6 +52,17 @@ static NSSet<NSArray<NSNumber *> *> *g_allowedModes = nil;
 static CGVirtualDisplaySettings *g_lastSettings = nil;
 static BOOL g_initialSelection = YES;
 static volatile sig_atomic_t g_should_exit = 0;
+
+// 私有回调的两个参数都不使用。proxyGone 时第二个值可能是整数，
+// 将其声明为 id 会让 ARC 在进入回调时尝试 retain 非对象地址。
+static void installTerminationHandler(CGVirtualDisplayDescriptor *descriptor) {
+  descriptor.terminationHandler = ^(__unused void *sender, __unused uintptr_t reason) {
+    g_should_exit = 1;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      CFRunLoopStop(CFRunLoopGetMain());
+    });
+  };
+}
 
 static void handleSignal(int signo) {
   (void)signo;
@@ -370,12 +381,7 @@ int main(int argc, const char *argv[]) {
     descriptor.bluePrimary = CGPointMake(0.15, 0.06);
     [descriptor setDispatchQueue:dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,
                                                            0)];
-    descriptor.terminationHandler = ^(__unused id sender, __unused id reason) {
-      g_should_exit = 1;
-      dispatch_async(dispatch_get_main_queue(), ^{
-        CFRunLoopStop(CFRunLoopGetMain());
-      });
-    };
+    installTerminationHandler(descriptor);
 
     CGVirtualDisplaySettings *initialSettings =
         targetModeSettings(width, height, refreshRate,

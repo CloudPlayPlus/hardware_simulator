@@ -102,6 +102,13 @@ static CFArrayRef testCopyAllModes(CGDirectDisplayID displayID, CFDictionaryRef 
 
 int main(void) {
   @autoreleasepool {
+    // macOS 26.7.2 的 proxyGone 路径传过 0x114，不能按 Objective-C 对象持有。
+    FakeDescriptor *descriptor = [FakeDescriptor new];
+    installTerminationHandler(descriptor);
+    descriptor.terminationHandler(NULL, 0x114);
+    assert(g_should_exit);
+    g_should_exit = 0;
+
     // 尺寸匹配但不可用于桌面的当前模式，不能被快速路径接受。
     assert(!displayHasTargetMode(1, 1848, 992, YES, 60));
     currentModeUsable = YES;
