@@ -17,7 +17,7 @@ jobs:
         run: |
           xcrun clang -O2 -DNDEBUG -fobjc-arc -ObjC -mmacosx-version-min=14.0 \
             -Wall -Wextra -Werror \
-            -framework Foundation -framework CoreGraphics \
+            -framework AppKit -framework Foundation -framework CoreGraphics \
             -F/System/Library/PrivateFrameworks -framework SkyLight \
             macos/VirtualDisplayHelper/CloudPlayPlusVirtualDisplayHelper.m \
             -o "$RUNNER_TEMP/cloudplayplus_vd_helper"
@@ -39,7 +39,7 @@ jobs:
           bash -n macos/VirtualDisplayHelper/test_mode_updates.sh
           xcrun clang -O2 -fobjc-arc -ObjC -mmacosx-version-min=14.0 \
             -Wall -Wextra -Werror \
-            -framework Foundation -framework CoreGraphics \
+            -framework AppKit -framework Foundation -framework CoreGraphics \
             -F/System/Library/PrivateFrameworks -framework SkyLight \
             macos/VirtualDisplayHelper/test_mode_selection.m \
             -o "$RUNNER_TEMP/test_mode_selection"

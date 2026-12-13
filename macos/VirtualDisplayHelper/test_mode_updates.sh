@@ -18,7 +18,8 @@ command_fifo="$runtime_dir/commands"
 reply_fifo="$runtime_dir/replies"
 helper_log="$runtime_dir/helper.log"
 helper_pid=""
-serial_num=$((200000 + ($$ % 100000)))
+# 回归专用固定身份，避免每次运行都新增系统显示器偏好。
+serial_num=$((0x435056fe))
 
 cleanup() {
   if [[ -n "$helper_pid" ]]; then
@@ -91,6 +92,11 @@ set_mode 2448 1848 60
 assert_mode '1224x924/2448x1848'
 set_mode 1920 1080 60
 assert_mode '960x540/1920x1080'
+# 连续更换目录时必须读到新模式，不能沿用上一次的 1440p 列表。
+set_mode 2560 1440 60
+assert_mode '1280x720/2560x1440'
+set_mode 3840 2160 60
+assert_mode '1920x1080/3840x2160'
 set_mode 1600 1200 60
 assert_mode '800x600/1600x1200'
 set_mode 2448 1848 60
@@ -114,7 +120,7 @@ assert_mode '960x540/1920x1080'
 kill "$helper_pid"
 wait "$helper_pid"
 helper_pid=""
-"$helper" 1848 992 60 "$PPID" "$((serial_num + 1))" <&3 >&4 2>"$helper_log" &
+"$helper" 1848 992 60 "$PPID" "$serial_num" <&3 >&4 2>"$helper_log" &
 helper_pid=$!
 IFS= read -r -t 10 display_id <&4
 [[ "$display_id" =~ ^[1-9][0-9]*$ ]]
@@ -126,7 +132,7 @@ assert_mode '1848x992/1848x992'
 kill "$helper_pid"
 wait "$helper_pid"
 helper_pid=""
-"$helper" 1920 1080 60 "$PPID" "$((serial_num + 2))" --retain-modes \
+"$helper" 1920 1080 60 "$PPID" "$serial_num" --retain-modes \
   1920 1080 60 1280 720 60 1600 900 60 1600 1200 60 1920 1200 60 2560 1440 60 \
   <&3 >&4 2>"$helper_log" &
 helper_pid=$!

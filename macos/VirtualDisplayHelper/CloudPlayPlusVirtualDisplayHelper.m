@@ -1,3 +1,4 @@
+#import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #include <errno.h>
@@ -46,21 +47,16 @@
 - (BOOL)applySettings:(CGVirtualDisplaySettings *)settings;
 @end
 
-static CGVirtualDisplay *g_display = nil;
-static CGVirtualDisplayDescriptor *g_descriptor = nil;
 static NSSet<NSArray<NSNumber *> *> *g_allowedModes = nil;
 static CGVirtualDisplaySettings *g_lastSettings = nil;
 static BOOL g_initialSelection = YES;
-static volatile sig_atomic_t g_should_exit = 0;
+static _Atomic(sig_atomic_t) g_should_exit = 0;
 
 // 私有回调的两个参数都不使用。proxyGone 时第二个值可能是整数，
 // 将其声明为 id 会让 ARC 在进入回调时尝试 retain 非对象地址。
 static void installTerminationHandler(CGVirtualDisplayDescriptor *descriptor) {
   descriptor.terminationHandler = ^(__unused void *sender, __unused uintptr_t reason) {
     g_should_exit = 1;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      CFRunLoopStop(CFRunLoopGetMain());
-    });
   };
 }
 
@@ -174,7 +170,6 @@ static BOOL waitForModeSelection(CGDirectDisplayID displayID,
   // 无法取消阻塞的 CoreGraphics 调用。退出持有显示器的进程，防止旧请求
   // 在 1× 回退或后续 SET 成功后覆盖 mode；父进程回收，不重建。
   g_should_exit = 1;
-  CFRunLoopStop(CFRunLoopGetMain());
   return NO;
 }
 
@@ -267,7 +262,7 @@ static BOOL applyTargetMode(CGVirtualDisplay *display, int width, int height, in
         BOOL retina = (int)CGDisplayModeGetWidth(original) * 2 == w;
         (void)selectTargetMode(uid, w, h, retina,
                                (int)lround(CGDisplayModeGetRefreshRate(original)),
-                               NO, NSProcessInfo.processInfo.systemUptime + 1.0);
+                               YES, NSProcessInfo.processInfo.systemUptime + 1.0);
       }
     }
   }
@@ -275,7 +270,7 @@ static BOOL applyTargetMode(CGVirtualDisplay *display, int width, int height, in
   return applied;
 }
 
-static void handleCommandLine(NSString *line) {
+static void handleCommandLine(CGVirtualDisplay *display, NSString *line) {
   NSArray<NSString *> *rawParts =
       [line componentsSeparatedByCharactersInSet:
                 [NSCharacterSet whitespaceCharacterSet]];
@@ -291,9 +286,9 @@ static void handleCommandLine(NSString *line) {
                parsePositiveInt([parts[1] UTF8String], &width) &&
                parsePositiveInt([parts[2] UTF8String], &height) &&
                parsePositiveInt([parts[3] UTF8String], &refreshRate);
-  BOOL applied = valid && applyTargetMode(g_display, width, height, refreshRate);
+  BOOL applied = valid && applyTargetMode(display, width, height, refreshRate);
   if (applied) {
-    fprintf(stdout, "OK %u\n", g_display.displayID);
+    fprintf(stdout, "OK %u\n", display.displayID);
   } else {
     fprintf(stdout, "ERR\n");
   }
@@ -355,12 +350,14 @@ int main(int argc, const char *argv[]) {
     int first = restricted ? 7 : MIN(argc, 6);
     if (!readModeCatalog(argv + first, argc - first, restricted, &maxWidth, &maxHeight) ||
         !allowedTarget(width, height, refreshRate)) return 1;
+    NSApplication *app = [NSApplication sharedApplication];
+    [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
     signal(SIGTERM, handleSignal);
     signal(SIGINT, handleSignal);
     signal(SIGHUP, handleSignal);
     signal(SIGPIPE, SIG_IGN);
 
-    CGVirtualDisplayDescriptor *descriptor =
+    __attribute__((objc_precise_lifetime)) CGVirtualDisplayDescriptor *descriptor =
         [[CGVirtualDisplayDescriptor alloc] init];
     descriptor.name = @"CloudPlayPlus Virtual Display";
     descriptor.vendorID = 0x4350;
@@ -420,8 +417,6 @@ int main(int argc, const char *argv[]) {
     }
 
     if (!g_lastSettings) g_lastSettings = initialSettings;
-    g_descriptor = descriptor;
-    g_display = display;
     CGDirectDisplayID displayID = display.displayID;
 
     // 初始 ID 仅表示对象已分配。主进程等待发布后发送首次 SET，
@@ -429,8 +424,11 @@ int main(int argc, const char *argv[]) {
     fprintf(stdout, "%u\n", displayID);
     fflush(stdout);
 
-    // 和 SET 共用主队列，避免解除镜像与模式切换并发。
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // WindowServer 发布新模式时，主循环需要处理 CoreGraphics 的变更通知。
+    // 解除镜像和 SET 仍串行执行，等待模式生效时不阻塞主循环。
+    dispatch_queue_t commands =
+        dispatch_queue_create("com.cloudplayplus.vd.commands", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(commands, ^{
       if (!g_should_exit && CGDisplayIsInMirrorSet(displayID)) forceExtended(displayID);
     });
 
@@ -438,10 +436,9 @@ int main(int argc, const char *argv[]) {
     __block NSMutableData *inputBuffer = [NSMutableData data];
     inputHandle.readabilityHandler = ^(NSFileHandle *handle) {
       NSData *chunk = handle.availableData;
-      dispatch_async(dispatch_get_main_queue(), ^{
+      dispatch_async(commands, ^{
         if (chunk.length == 0) {
           g_should_exit = 1;
-          CFRunLoopStop(CFRunLoopGetMain());
           return;
         }
         [inputBuffer appendData:chunk];
@@ -457,7 +454,7 @@ int main(int argc, const char *argv[]) {
                                     length:0];
           NSString *line = [[NSString alloc] initWithData:lineData
                                                  encoding:NSUTF8StringEncoding];
-          if (line != nil) handleCommandLine(line);
+          if (line != nil) handleCommandLine(display, line);
         }
       });
     };
@@ -472,20 +469,23 @@ int main(int argc, const char *argv[]) {
       // 父进程异常退出时即使主线程卡在私有 API 里，也不能留下孤儿屏。
       if (!parentIsAlive(parentPID)) _exit(0);
       if (g_should_exit) {
-        CFRunLoopStop(CFRunLoopGetMain());
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [NSApp stop:nil];
+          // stop: 在下一次事件后返回，无窗口的 helper 需主动唤醒。
+          NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                             location:NSZeroPoint modifierFlags:0
+                                            timestamp:0 windowNumber:0 context:nil
+                                              subtype:0 data1:0 data2:0];
+          [NSApp postEvent:wake atStart:YES];
+        });
       }
     });
     dispatch_resume(timer);
 
-    while (!g_should_exit) {
-      CFRunLoopRun();
-      break;
-    }
+    if (!g_should_exit) [app run];
 
     dispatch_source_cancel(timer);
     inputHandle.readabilityHandler = nil;
-    g_display = nil;
-    g_descriptor = nil;
     return 0;
   }
 }
