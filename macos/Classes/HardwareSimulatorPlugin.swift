@@ -276,6 +276,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     label: "com.cloudplayplus.hardware-simulator.virtual-display"
   )
   private var macVirtualDisplaySessions: [Int: MacVirtualDisplaySession] = [:]
+  private var macCreationGuards: [Int: MacDisplayBurstGuard] = [:]
   private var macDisplayConfigurationBackup: [MacDisplayBackupItem]? = nil
   private var macLastVirtualDisplayError: String? = nil
   private var macSkyLightHandle: UnsafeMutableRawPointer?
@@ -1560,7 +1561,9 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     let input: Pipe
     let output: Pipe
     let serial: Int
+    let restricted: Bool
     var configs: [MacVirtualDisplayConfig]
+    var modeGuard = MacDisplayBurstGuard()
   }
 
   private struct MacDisplayBackupItem {
@@ -1672,10 +1675,12 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   }
 
   private func restoreMacDisplaysBeforeExit() {
-    if macDisplayConfigurationBackup != nil {
-      _ = restoreMacDisplayConfiguration()
+    withMacVirtualDisplayProcesses {
+      if macDisplayConfigurationBackup != nil {
+        _ = restoreMacDisplayConfiguration()
+      }
+      terminateAllMacVirtualDisplays()
     }
-    terminateAllMacVirtualDisplays()
   }
 
   private func macHelperURL() -> URL? {
@@ -1899,15 +1904,28 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     return macVirtualDisplayQueue.sync(execute: body)
   }
 
-  private func nextMacVirtualDisplaySerial() -> Int {
-    let usedSerials = Set(macVirtualDisplaySessions.values.map(\.serial))
+  private func macDisplayLog(_ message: String) {
+#if CPP_LOG_AVAILABLE
+    guard let emit = macOSCppLogEmit else { return }
+    "VIRTUAL_DISPLAY".withCString { tag in
+      message.withCString { emit(2, tag, $0) }
+    }
+#endif
+  }
+
+  private func nextMacVirtualDisplaySerial() -> Int? {
+    var usedSerials = Set(macVirtualDisplaySessions.values.map(\.serial))
+    // 另一个安装渠道也可能正在用同一个槽位，不能复用还在线的身份。
+    for id in onlineMacDisplayIds() where CGDisplayVendorNumber(id) == 0x4350 {
+      usedSerials.insert(Int(CGDisplaySerialNumber(id)))
+    }
     for slot in 1...255 {
       let serial = macVirtualDisplaySerialBase + slot
       if !usedSerials.contains(serial) {
         return serial
       }
     }
-    return macVirtualDisplaySerialBase + macVirtualDisplaySessions.count + 1
+    return nil
   }
 
   private func spawnMacVirtualDisplay(
@@ -1921,10 +1939,16 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
       return -1
     }
 
+    guard !retainModes || !macVirtualDisplaySessions.values.contains(where: { $0.restricted }),
+          let serial = nextMacVirtualDisplaySerial() else { return -1 }
+    guard macCreationGuards[serial, default: MacDisplayBurstGuard()].admit() else {
+      macDisplayLog("create cooldown serial=\(serial)")
+      return -1
+    }
     let process = Process()
     let input = Pipe()
     let output = Pipe()
-    let serial = nextMacVirtualDisplaySerial()
+    macDisplayLog("create serial=\(serial) target=\(width)x\(height)@\(refreshRate)")
     let requested = MacVirtualDisplayConfig(
       width: width,
       height: height,
@@ -1967,23 +1991,25 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
         timeout: .now() + .seconds(10)
       )
     else {
-      process.terminate()
+      stopMacDisplayHelper(process, input: input, output: output)
       return -1
     }
-    guard let displayId = Int(text), displayId > 0 else {
-      process.terminate()
+    guard let displayId = Int(text), displayId > 0, UInt32(exactly: displayId) != nil,
+          macVirtualDisplaySessions[displayId] == nil else {
+      stopMacDisplayHelper(process, input: input, output: output)
       return -1
     }
 
-    process.terminationHandler = { [weak self] _ in
-      self?.macVirtualDisplayQueue.async {
+    process.terminationHandler = { [weak self] finished in
+      self?.macVirtualDisplayQueue.async { [weak self] in
         guard
           let session = self?.macVirtualDisplaySessions[displayId],
-          session.process === process
+          session.process === finished
         else {
           return
         }
-        self?.macVirtualDisplaySessions.removeValue(forKey: displayId)
+        // 意外退出也要恢复独占前的物理布局，不能等下一次串流才处理。
+        _ = self?.terminateMacVirtualDisplay(displayId)
       }
     }
     withMacVirtualDisplayProcesses {
@@ -1992,13 +2018,14 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
         input: input,
         output: output,
         serial: serial,
+        restricted: retainModes,
         configs: displayConfigs
       )
     }
     // 初始 ID 不代表尺寸已就绪；让 helper 统一完成 HiDPI / 1× 选择，
     // 再由主进程核验实际像素尺寸。失败必须回收，不能留下误报成功的显示器。
     Thread.sleep(forTimeInterval: 2.0)
-    guard applyMacVirtualDisplayMode(displayId: displayId, config: requested),
+    guard applyMacVirtualDisplayMode(displayId: displayId, config: requested, initial: true),
       macDisplayBackingMatches(displayId: displayId, config: requested)
     else {
       _ = terminateMacVirtualDisplay(displayId)
@@ -2019,21 +2046,15 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     guard let session else {
       return false
     }
-    try? session.input.fileHandleForWriting.close()
-    let process = session.process
-    if process.isRunning {
-      process.terminate()
-    }
+    macDisplayLog("remove display=\(displayId) serial=\(session.serial)")
+    stopMacDisplayHelper(session.process, input: session.input, output: session.output)
     return true
   }
 
   private func terminateAllMacVirtualDisplays() {
     withMacVirtualDisplayProcesses {
       for session in macVirtualDisplaySessions.values {
-        try? session.input.fileHandleForWriting.close()
-        if session.process.isRunning {
-          session.process.terminate()
-        }
+        stopMacDisplayHelper(session.process, input: session.input, output: session.output)
       }
       macVirtualDisplaySessions.removeAll()
     }
@@ -2053,14 +2074,36 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  private func admitMacDisplayChange(_ displayId: Int) -> Bool {
+    guard macVirtualDisplaySessions[displayId]?.modeGuard.admit() == true else {
+      macDisplayLog("mode cooldown display=\(displayId)")
+      return false
+    }
+    return true
+  }
+
   private func applyMacVirtualDisplayMode(
     displayId: Int,
-    config: MacVirtualDisplayConfig
+    config: MacVirtualDisplayConfig,
+    initial: Bool = false
   ) -> Bool {
     withMacVirtualDisplayProcesses {
-      guard var session = macVirtualDisplaySessions[displayId] else {
+      guard let session = macVirtualDisplaySessions[displayId] else {
         return false
       }
+      guard !session.restricted || session.configs.contains(config) else { return false }
+      // 超时或断管后，迟到的 OK 不能当作下一条命令的回复。
+      func discardBrokenPipe() -> Bool {
+        macDisplayLog("helper unavailable display=\(displayId)")
+        _ = terminateMacVirtualDisplay(displayId)
+        return false
+      }
+      guard session.process.isRunning else { return discardBrokenPipe() }
+      if !initial {
+        if macDisplayBackingMatches(displayId: displayId, config: config) { return true }
+        guard admitMacDisplayChange(displayId) else { return false }
+      }
+      macDisplayLog("mode display=\(displayId) initial=\(initial) target=\(config)")
       let command = "SET \(config.width) \(config.height) \(config.refreshRate)\n"
       guard let data = command.data(using: .utf8) else {
         return false
@@ -2069,7 +2112,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
         do {
           try session.input.fileHandleForWriting.write(contentsOf: data)
         } catch {
-          return false
+          return discardBrokenPipe()
         }
       } else {
         session.input.fileHandleForWriting.write(data)
@@ -2080,14 +2123,15 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
           timeout: .now() + .seconds(8)
         )
       else {
+        return discardBrokenPipe()
+      }
+      if response == "ERR" {
+        macDisplayLog("mode rejected display=\(displayId) target=\(config)")
         return false
       }
-      guard response == "OK \(displayId)" else {
-        return false
-      }
+      guard response == "OK \(displayId)" else { return discardBrokenPipe() }
       if !session.configs.contains(config) {
-        session.configs.append(config)
-        macVirtualDisplaySessions[displayId] = session
+        macVirtualDisplaySessions[displayId]?.configs.append(config)
       }
       return true
     }
@@ -2130,7 +2174,11 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     guard let mode = CGDisplayCopyDisplayMode(CGDirectDisplayID(displayId)) else {
       return false
     }
-    return mode.pixelWidth == config.width && mode.pixelHeight == config.height
+    let exactScale = (mode.width == config.width && mode.height == config.height) ||
+      (mode.width * 2 == config.width && mode.height * 2 == config.height)
+    return mode.isUsableForDesktopGUI() && exactScale &&
+      mode.pixelWidth == config.width && mode.pixelHeight == config.height &&
+      abs(mode.refreshRate - Double(config.refreshRate)) < 0.01
   }
 
   private func macDisplayList() -> [[String: Any]] {
@@ -2224,6 +2272,43 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  public enum StreamDisplayChange {
+    case foldPixels(Int, Int)
+    case desktopMode(CGDisplayMode)
+  }
+
+  // 仅在主线程读取注册表。在串行队列执行闭包，和创建、移除共享屏幕所有权。
+  // nil 表示不属于本插件，折叠切换绝不降级到物理屏。
+  public static func streamDisplayUpdater() -> (UInt32, StreamDisplayChange) -> Bool? {
+    let instances = registeredInstances.allObjects
+    return { screen, change in
+      let id = Int(screen)
+      for owner in instances {
+        let outcome: Bool? = owner.withMacVirtualDisplayProcesses {
+          guard let session = owner.macVirtualDisplaySessions[id] else { return nil }
+          guard session.process.isRunning, CGDisplayIsActive(screen) != 0,
+                CGDisplayIsInMirrorSet(screen) == 0 else { return false }
+          switch change {
+          case .foldPixels(let width, let height):
+            guard session.restricted, let config = session.configs.first(where: {
+              $0.width == width && $0.height == height
+            }) else { return false }
+            return owner.applyMacVirtualDisplayMode(displayId: id, config: config) &&
+              owner.macDisplayBackingMatches(displayId: id, config: config)
+          case .desktopMode(let mode):
+            guard mode.isUsableForDesktopGUI(), owner.admitMacDisplayChange(id),
+                  CGDisplaySetDisplayMode(screen, mode, nil) == .success,
+                  let actual = CGDisplayCopyDisplayMode(screen) else { return false }
+            return actual.ioDisplayModeID == mode.ioDisplayModeID &&
+              actual.pixelWidth == mode.pixelWidth && actual.pixelHeight == mode.pixelHeight
+          }
+        }
+        if let outcome { return outcome }
+      }
+      return nil
+    }
+  }
+
   private func setMacDisplayMode(
     displayId: Int,
     width: Int,
@@ -2236,23 +2321,9 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
       height: height,
       refreshRate: refreshRate
     )
-    if macVirtualDisplayIdsSnapshot().contains(displayId) {
-      if applyMacVirtualDisplayMode(displayId: displayId, config: config),
+    if macVirtualDisplaySessions[displayId] != nil {
+      return applyMacVirtualDisplayMode(displayId: displayId, config: config) &&
         macDisplayBackingMatches(displayId: displayId, config: config)
-      {
-        return true
-      }
-      var configs = macVirtualDisplayConfigsSnapshot(displayId) ?? []
-      if !configs.contains(config) {
-        configs.append(config)
-      }
-      _ = terminateMacVirtualDisplay(displayId)
-      return spawnMacVirtualDisplay(
-        width: width,
-        height: height,
-        refreshRate: refreshRate,
-        configs: configs
-      ) > 0
     }
 
     let options = [
@@ -2565,7 +2636,8 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
       let bounds = CGDisplayBounds(displayId)
       return MacDisplayBackupItem(
         displayId: displayId,
-        mode: CGDisplayCopyDisplayMode(displayId),
+        // helper 替换模式列表后，旧引用会失效。临时屏随租约释放，只还原布局。
+        mode: macVirtualDisplaySessions[Int(displayId)] == nil ? CGDisplayCopyDisplayMode(displayId) : nil,
         origin: bounds.origin,
         mirrorTarget: CGDisplayMirrorsDisplay(displayId)
       )

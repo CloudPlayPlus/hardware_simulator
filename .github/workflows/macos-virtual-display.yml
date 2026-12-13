@@ -34,6 +34,8 @@ jobs:
           "$RUNNER_TEMP/native-touch-test"
           xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/MacOSVirtualGamepad.swift test/macos/gamepad_harness.swift -o "$RUNNER_TEMP/gamepad-test"
           "$RUNNER_TEMP/gamepad-test"
+          xcrun swiftc -D CLOUDPLAYPLUS_DMG_DISTRIBUTION macos/Classes/MacDisplayGuard.swift test/macos/virtual_display_guard_harness.swift -o "$RUNNER_TEMP/virtual-display-guard"
+          "$RUNNER_TEMP/virtual-display-guard"
           bash -n macos/VirtualDisplayHelper/test_mode_updates.sh
           xcrun clang -O2 -fobjc-arc -ObjC -mmacosx-version-min=14.0 \
             -Wall -Wextra -Werror \
