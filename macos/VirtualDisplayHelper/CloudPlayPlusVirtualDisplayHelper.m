@@ -1,3 +1,4 @@
+#import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #include <errno.h>
@@ -36,7 +37,7 @@
 @property(nonatomic) CGPoint redPrimary;
 @property(nonatomic) CGPoint greenPrimary;
 @property(nonatomic) CGPoint bluePrimary;
-@property(nonatomic, copy) void (^terminationHandler)(id, id);
+@property(nonatomic, copy) void (^terminationHandler)(void *, uintptr_t);
 - (void)setDispatchQueue:(dispatch_queue_t)queue;
 @end
 
@@ -46,17 +47,23 @@
 - (BOOL)applySettings:(CGVirtualDisplaySettings *)settings;
 @end
 
-static CGVirtualDisplay *g_display = nil;
-static CGVirtualDisplayDescriptor *g_descriptor = nil;
-static CGVirtualDisplaySettings *g_retainedModes = nil;
-static volatile sig_atomic_t g_should_exit = 0;
+static NSSet<NSArray<NSNumber *> *> *g_allowedModes = nil;
+static CGVirtualDisplaySettings *g_lastSettings = nil;
+static BOOL g_initialSelection = YES;
+static _Atomic(sig_atomic_t) g_should_exit = 0;
+
+// 私有回调的两个参数都不使用。proxyGone 时第二个值可能是整数，
+// 将其声明为 id 会让 ARC 在进入回调时尝试 retain 非对象地址。
+static void installTerminationHandler(CGVirtualDisplayDescriptor *descriptor) {
+  descriptor.terminationHandler = ^(__unused void *sender, __unused uintptr_t reason) {
+    g_should_exit = 1;
+  };
+}
 
 static void handleSignal(int signo) {
   (void)signo;
+  // 信号处理器不能调用 dispatch_async。由独立的监视队列唤醒主循环。
   g_should_exit = 1;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    CFRunLoopStop(CFRunLoopGetMain());
-  });
 }
 
 static BOOL parsePositiveInt(const char *text, int *outValue) {
@@ -68,6 +75,41 @@ static BOOL parsePositiveInt(const char *text, int *outValue) {
   }
   *outValue = (int)value;
   return YES;
+}
+
+// 普通屏也只提交一个当前目标，目录只决定预留空间。折叠屏另保留允许的三元组。
+static BOOL validTarget(int w, int h, int hz) {
+  return w >= 640 && w <= 7680 && h >= 480 && h <= 4320 && hz > 0 && hz <= 240;
+}
+
+static BOOL readModeCatalog(const char **args, int count, BOOL restricted,
+                            int *maxWidth, int *maxHeight) {
+  if (count % 3 || (restricted && !count)) return NO;
+  NSMutableSet *allowed = [NSMutableSet set];
+  for (int i = 0; i < count; i += 3) {
+    int w = 0, h = 0, hz = 0;
+    if (!parsePositiveInt(args[i], &w) || !parsePositiveInt(args[i+1], &h) ||
+        !parsePositiveInt(args[i+2], &hz) || !validTarget(w, h, hz) ||
+        (restricted && (w % 2 || h % 2))) {
+      if (restricted) return NO;
+      continue;
+    }
+    *maxWidth = MAX(*maxWidth, w);
+    *maxHeight = MAX(*maxHeight, h);
+    if (restricted) [allowed addObject:@[@(w), @(h), @(hz)]];
+  }
+  g_allowedModes = restricted ? [allowed copy] : nil;
+  return YES;
+}
+
+static BOOL allowedTarget(int w, int h, int hz) {
+  return validTarget(w, h, hz) && (!g_allowedModes ||
+      [g_allowedModes containsObject:@[@(w), @(h), @(hz)]]);
+}
+
+static unsigned int productForSerial(int serial) {
+  // WindowServer 用 vendor + product 保存偏好。同一槽位跨连接复用身份。
+  return 0x5600u + ((unsigned int)serial & 0xffu);
 }
 
 static BOOL parentIsAlive(pid_t parentPID) {
@@ -126,21 +168,22 @@ static BOOL waitForModeSelection(CGDirectDisplayID displayID,
   if (dispatch_semaphore_wait(completed, deadline) == 0) return YES;
 
   // 无法取消阻塞的 CoreGraphics 调用。退出持有显示器的进程，防止旧请求
-  // 在 1× 回退或后续 SET 成功后覆盖 mode；父进程按现有失败路径清理 / 重建。
+  // 在 1× 回退或后续 SET 成功后覆盖 mode；父进程回收，不重建。
   g_should_exit = 1;
-  CFRunLoopStop(CFRunLoopGetMain());
   return NO;
 }
 
 static BOOL selectTargetMode(CGDirectDisplayID displayID,
                              int width,
                              int height,
-                             BOOL useHiDPI, int refreshRate) {
+                             BOOL useHiDPI, int refreshRate,
+                             BOOL waitForPublication, NSTimeInterval end) {
   if (displayHasTargetMode(displayID, width, height, useHiDPI, refreshRate)) return YES;
   NSDictionary *options =
       @{(NSString *)kCGDisplayShowDuplicateLowResolutionModes : @YES};
   CGDisplayModeRef selected = NULL;
-  for (int attempt = 0; attempt < 20 && selected == NULL; attempt++) {
+  for (int attempt = 0; attempt < (waitForPublication ? 20 : 1) && !selected; attempt++) {
+    if (g_should_exit || NSProcessInfo.processInfo.systemUptime >= end) return NO;
     CFArrayRef modes = CGDisplayCopyAllDisplayModes(
         displayID, (__bridge CFDictionaryRef)options);
     if (modes != NULL) {
@@ -155,52 +198,79 @@ static BOOL selectTargetMode(CGDirectDisplayID displayID,
       }
       CFRelease(modes);
     }
-    if (selected == NULL) usleep(50000);
+    if (selected == NULL && waitForPublication) usleep(50000);
   }
   if (selected == NULL) return NO;
 
-  NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 2.0;
-  if (!waitForModeSelection(displayID, selected,
-                           dispatch_time(DISPATCH_TIME_NOW, 2LL * NSEC_PER_SEC))) {
+  NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+  NSTimeInterval deadline = MIN(now + 2.0, end);
+  if (g_should_exit || deadline - now < 0.1) {
+    CFRelease(selected);
+    return NO;
+  }
+  if (!waitForModeSelection(displayID, selected, dispatch_time(
+          DISPATCH_TIME_NOW, (int64_t)((deadline - now) * NSEC_PER_SEC)))) {
     return NO;
   }
   // 返回值可能为 1001，但 WindowServer 仍会异步完成切换；核验实际 mode。
-  while (NSProcessInfo.processInfo.systemUptime < deadline) {
+  while (!g_should_exit && NSProcessInfo.processInfo.systemUptime < deadline) {
     if (displayHasTargetMode(displayID, width, height, useHiDPI, refreshRate)) return YES;
     usleep(50000);
   }
   return displayHasTargetMode(displayID, width, height, useHiDPI, refreshRate);
 }
 
-// 每次请求重新优先尝试 HiDPI；不可用时保持像素尺寸，回退精确 1×。
-static BOOL applyTargetMode(CGVirtualDisplay *display,
-                            int width,
-                            int height,
-                            int refreshRate) {
-  if (display == nil || g_should_exit) return NO;
-  if (g_retainedModes != nil) {
-    if (selectTargetMode(display.displayID, width, height, YES, refreshRate)) return YES;
-    return !g_should_exit && selectTargetMode(display.displayID, width, height, NO, refreshRate);
-  }
-  BOOL preferHiDPI = width % 2 == 0 && height % 2 == 0;
-  for (int attempt = preferHiDPI ? 0 : 1; attempt < 2; attempt++) {
-    BOOL useHiDPI = attempt == 0;
-    CGVirtualDisplaySettings *settings =
-        targetModeSettings(width, height, refreshRate, useHiDPI);
-    if (settings != nil && [display applySettings:settings] &&
-        selectTargetMode(display.displayID, width, height, useHiDPI, 0)) {
-      return YES;
+// 初次 SET 只核验已提交的目标。换方向时先查现有桌面模式，缺失时
+// 在同一对象上单独发布目标；系统可能先落在 1×，等 2× 发布再选择。
+static BOOL applyTargetMode(CGVirtualDisplay *display, int width, int height, int hz) {
+  if (display == nil || g_should_exit || !allowedTarget(width, height, hz)) return NO;
+  CGDirectDisplayID uid = display.displayID;
+  BOOL even = width % 2 == 0 && height % 2 == 0;
+  CGVirtualDisplaySettings *previous = g_lastSettings;
+  CGDisplayModeRef original = CGDisplayCopyDisplayMode(uid);
+  BOOL applied = NO;
+  BOOL initial = g_initialSelection;
+  g_initialSelection = NO;
+  // 两个缩放候选共享预算，给回滚和管道回复留余量。
+  NSTimeInterval end = NSProcessInfo.processInfo.systemUptime + (initial ? 5.0 : 3.5);
+  int first = even && (!initial || previous.hiDPI) ? 0 : 1;
+  for (int attempt = first; attempt < 2 && !g_should_exit; attempt++) {
+    BOOL retina = attempt == 0;
+    BOOL published = initial && (BOOL)previous.hiDPI == retina;
+    if (selectTargetMode(uid, width, height, retina, hz, published, end)) {
+      applied = YES;
+      break;
     }
-    if (g_should_exit) return NO;
-    if (useHiDPI) {
-      CPPLOGM_WARN("VIRTUAL_DISPLAY", @"HiDPI unavailable; trying 1x for %dx%d",
-                   width, height);
+    if (g_should_exit || NSProcessInfo.processInfo.systemUptime >= end) break;
+    if (published) continue;
+    CGVirtualDisplaySettings *next = targetModeSettings(width, height, hz, retina);
+    if (!next) continue;
+    if (![display applySettings:next]) continue;
+    g_lastSettings = next;
+    if (selectTargetMode(uid, width, height, retina, hz, YES, end)) {
+      applied = YES;
+      break;
     }
   }
-  return NO;
+  if (!initial && !applied && !g_should_exit && previous && previous != g_lastSettings) {
+    // 最多回滚一次。不要重用已被 WindowServer 替换的 CGDisplayMode 引用。
+    if ([display applySettings:previous]) {
+      g_lastSettings = previous;
+      if (original && CGDisplayModeIsUsableForDesktopGUI(original)) {
+        int w = (int)CGDisplayModeGetPixelWidth(original);
+        int h = (int)CGDisplayModeGetPixelHeight(original);
+        BOOL retina = (int)CGDisplayModeGetWidth(original) * 2 == w;
+        (void)selectTargetMode(uid, w, h, retina,
+                               (int)lround(CGDisplayModeGetRefreshRate(original)),
+                               YES, NSProcessInfo.processInfo.systemUptime + 1.0);
+      }
+    }
+  }
+  if (original) CGDisplayModeRelease(original);
+  return applied;
 }
 
-static void handleCommandLine(NSString *line) {
+static void handleCommandLine(CGVirtualDisplay *display, NSString *line) {
   NSArray<NSString *> *rawParts =
       [line componentsSeparatedByCharactersInSet:
                 [NSCharacterSet whitespaceCharacterSet]];
@@ -216,9 +286,9 @@ static void handleCommandLine(NSString *line) {
                parsePositiveInt([parts[1] UTF8String], &width) &&
                parsePositiveInt([parts[2] UTF8String], &height) &&
                parsePositiveInt([parts[3] UTF8String], &refreshRate);
-  BOOL applied = valid && applyTargetMode(g_display, width, height, refreshRate);
+  BOOL applied = valid && applyTargetMode(display, width, height, refreshRate);
   if (applied) {
-    fprintf(stdout, "OK %u\n", g_display.displayID);
+    fprintf(stdout, "OK %u\n", display.displayID);
   } else {
     fprintf(stdout, "ERR\n");
   }
@@ -276,42 +346,24 @@ int main(int argc, const char *argv[]) {
     }
 
     int maxWidth = width, maxHeight = height;
-    if (argc > 6 && strcmp(argv[6], "--retain-modes") == 0) {
-      if (argc < 10 || (argc - 7) % 3 != 0) return 1;
-      NSMutableArray *modes = [NSMutableArray array];
-      for (int i = 7; i < argc; i += 3) {
-        int w = 0, h = 0, hz = 0;
-        if (!parsePositiveInt(argv[i], &w) || !parsePositiveInt(argv[i+1], &h) ||
-            !parsePositiveInt(argv[i+2], &hz) || w > 7680 || h > 4320 ||
-            w % 2 || h % 2) return 1;
-        CGVirtualDisplayMode *mode = [[CGVirtualDisplayMode alloc]
-            initWithWidth:w / 2 height:h / 2 refreshRate:hz];
-        if (!mode) return 1;
-        [modes addObject:mode];
-        maxWidth = MAX(w, maxWidth);
-        maxHeight = MAX(h, maxHeight);
-      }
-      g_retainedModes = [[CGVirtualDisplaySettings alloc] init];
-      g_retainedModes.hiDPI = 1;
-      g_retainedModes.modes = modes;
-    }
+    BOOL restricted = argc > 6 && strcmp(argv[6], "--retain-modes") == 0;
+    int first = restricted ? 7 : MIN(argc, 6);
+    if (!readModeCatalog(argv + first, argc - first, restricted, &maxWidth, &maxHeight) ||
+        !allowedTarget(width, height, refreshRate)) return 1;
+    NSApplication *app = [NSApplication sharedApplication];
+    [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
     signal(SIGTERM, handleSignal);
     signal(SIGINT, handleSignal);
     signal(SIGHUP, handleSignal);
     signal(SIGPIPE, SIG_IGN);
 
-    CGVirtualDisplayDescriptor *descriptor =
+    __attribute__((objc_precise_lifetime)) CGVirtualDisplayDescriptor *descriptor =
         [[CGVirtualDisplayDescriptor alloc] init];
     descriptor.name = @"CloudPlayPlus Virtual Display";
     descriptor.vendorID = 0x4350;
-    // macOS persists the preferred mode by vendor+product and ignores serial.
-    // A fresh product identity prevents an old manual 1x choice from
-    // overriding the first (HiDPI) mode of this new display instance.
-    descriptor.productID = arc4random_uniform(UINT16_MAX - 1) + 1;
+    descriptor.productID = productForSerial(serialNum);
     descriptor.serialNum = (unsigned int)serialNum;
-    // On macOS 26 the descriptor maximum becomes the preferred HiDPI backing
-    // size. Keep it equal to the requested target; a larger catalog maximum
-    // would silently start the display at that larger resolution instead.
+    // 上限可能被系统选作初始分辨率，发布后必须显式选中并验证实际目标。
     descriptor.maxPixelsWide = (unsigned int)maxWidth;
     descriptor.maxPixelsHigh = (unsigned int)maxHeight;
     // Match the declared physical size to Retina density. A fixed 27-inch
@@ -326,14 +378,9 @@ int main(int argc, const char *argv[]) {
     descriptor.bluePrimary = CGPointMake(0.15, 0.06);
     [descriptor setDispatchQueue:dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,
                                                            0)];
-    descriptor.terminationHandler = ^(__unused id sender, __unused id reason) {
-      g_should_exit = 1;
-      dispatch_async(dispatch_get_main_queue(), ^{
-        CFRunLoopStop(CFRunLoopGetMain());
-      });
-    };
+    installTerminationHandler(descriptor);
 
-    CGVirtualDisplaySettings *initialSettings = g_retainedModes ?:
+    CGVirtualDisplaySettings *initialSettings =
         targetModeSettings(width, height, refreshRate,
                            width % 2 == 0 && height % 2 == 0);
     __block CGVirtualDisplay *display = nil;
@@ -343,10 +390,11 @@ int main(int argc, const char *argv[]) {
       display = [[CGVirtualDisplay alloc] initWithDescriptor:descriptor];
       if (display != nil) {
         settingsApplied = initialSettings != nil && [display applySettings:initialSettings];
-        if (!settingsApplied && !g_retainedModes) {
+        if (!settingsApplied && initialSettings.hiDPI) {
           CGVirtualDisplaySettings *fallback =
               targetModeSettings(width, height, refreshRate, NO);
           settingsApplied = fallback != nil && [display applySettings:fallback];
+          if (settingsApplied) g_lastSettings = fallback;
         }
       }
       dispatch_semaphore_signal(created);
@@ -368,8 +416,7 @@ int main(int argc, const char *argv[]) {
       return 1;
     }
 
-    g_descriptor = descriptor;
-    g_display = display;
+    if (!g_lastSettings) g_lastSettings = initialSettings;
     CGDirectDisplayID displayID = display.displayID;
 
     // 初始 ID 仅表示对象已分配。主进程等待发布后发送首次 SET，
@@ -377,19 +424,21 @@ int main(int argc, const char *argv[]) {
     fprintf(stdout, "%u\n", displayID);
     fflush(stdout);
 
-    dispatch_async(
-        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-          if (CGDisplayIsInMirrorSet(displayID)) forceExtended(displayID);
-        });
+    // WindowServer 发布新模式时，主循环需要处理 CoreGraphics 的变更通知。
+    // 解除镜像和 SET 仍串行执行，等待模式生效时不阻塞主循环。
+    dispatch_queue_t commands =
+        dispatch_queue_create("com.cloudplayplus.vd.commands", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(commands, ^{
+      if (!g_should_exit && CGDisplayIsInMirrorSet(displayID)) forceExtended(displayID);
+    });
 
     NSFileHandle *inputHandle = [NSFileHandle fileHandleWithStandardInput];
     __block NSMutableData *inputBuffer = [NSMutableData data];
     inputHandle.readabilityHandler = ^(NSFileHandle *handle) {
       NSData *chunk = handle.availableData;
-      dispatch_async(dispatch_get_main_queue(), ^{
+      dispatch_async(commands, ^{
         if (chunk.length == 0) {
           g_should_exit = 1;
-          CFRunLoopStop(CFRunLoopGetMain());
           return;
         }
         [inputBuffer appendData:chunk];
@@ -405,34 +454,38 @@ int main(int argc, const char *argv[]) {
                                     length:0];
           NSString *line = [[NSString alloc] initWithData:lineData
                                                  encoding:NSUTF8StringEncoding];
-          if (line != nil) handleCommandLine(line);
+          if (line != nil) handleCommandLine(display, line);
         }
       });
     };
 
     pid_t parentPID = (pid_t)parentPIDInt;
     dispatch_source_t timer = dispatch_source_create(
-        DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(timer,
-                              dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
-                              NSEC_PER_SEC,
-                              NSEC_PER_MSEC * 100);
+        DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW,
+                              NSEC_PER_MSEC * 200, NSEC_PER_MSEC * 50);
     dispatch_source_set_event_handler(timer, ^{
-      if (g_should_exit || !parentIsAlive(parentPID)) {
-        CFRunLoopStop(CFRunLoopGetMain());
+      // 父进程异常退出时即使主线程卡在私有 API 里，也不能留下孤儿屏。
+      if (!parentIsAlive(parentPID)) _exit(0);
+      if (g_should_exit) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [NSApp stop:nil];
+          // stop: 在下一次事件后返回，无窗口的 helper 需主动唤醒。
+          NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                             location:NSZeroPoint modifierFlags:0
+                                            timestamp:0 windowNumber:0 context:nil
+                                              subtype:0 data1:0 data2:0];
+          [NSApp postEvent:wake atStart:YES];
+        });
       }
     });
     dispatch_resume(timer);
 
-    while (!g_should_exit) {
-      CFRunLoopRun();
-      break;
-    }
+    if (!g_should_exit) [app run];
 
     dispatch_source_cancel(timer);
     inputHandle.readabilityHandler = nil;
-    g_display = nil;
-    g_descriptor = nil;
     return 0;
   }
 }
