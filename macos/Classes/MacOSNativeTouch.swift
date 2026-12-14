@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import ColorSync
 import IOKit
 import Darwin
 
@@ -8,7 +9,6 @@ final class MacOSNativeTouch {
   private typealias Create = @convention(c) (CFAllocator?, CFDictionary, UInt32) -> Unmanaged<CFTypeRef>?
   private typealias CopyService = @convention(c) (CFTypeRef) -> io_service_t
   private typealias Post = @convention(c) (CFTypeRef, UInt64, UnsafePointer<UInt8>, CFIndex) -> IOReturn
-  private typealias DisplayUUID = @convention(c) (CGDirectDisplayID) -> Unmanaged<CFUUID>?
   private let device: CFTypeRef
   private let post: Post
   let display: CGDirectDisplayID
@@ -20,22 +20,23 @@ final class MacOSNativeTouch {
     self.display = display
   }
 
+  // 与显示模式管理使用同一 ColorSync 接口，按会话选中的屏幕绑定触屏。
+  static func displayUUID(for display: CGDirectDisplayID) -> CFUUID? {
+    CGDisplayCreateUUIDFromDisplayID(display)?.takeRetainedValue()
+  }
+
   static func create(display: CGDirectDisplayID) -> MacOSNativeTouch? {
     // 26 及以下不能创建探针或虚拟设备，也不请求额外系统权限。
     guard #available(macOS 27.0, *), CGPreflightPostEventAccess(), CGDisplayIsOnline(display) != 0 else { return nil }
     guard let io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY | RTLD_LOCAL) else { return nil }
     defer { dlclose(io) }
-    guard let core = dlopen("/System/Library/PrivateFrameworks/CoreDisplay.framework/CoreDisplay", RTLD_LAZY | RTLD_LOCAL) else { return nil }
-    defer { dlclose(core) }
     guard let createSymbol = dlsym(io, "IOHIDUserDeviceCreateWithProperties"),
           let serviceSymbol = dlsym(io, "IOHIDUserDeviceCopyService"),
           let postSymbol = dlsym(io, "IOHIDUserDeviceHandleReportWithTimeStamp"),
-          let uuidSymbol = dlsym(core, "CGDisplayCreateUUIDFromDisplayID") else { return nil }
+          let uuid = displayUUID(for: display) else { return nil }
     let create = unsafeBitCast(createSymbol, to: Create.self)
     let copyService = unsafeBitCast(serviceSymbol, to: CopyService.self)
     let post = unsafeBitCast(postSymbol, to: Post.self)
-    let uuidForDisplay = unsafeBitCast(uuidSymbol, to: DisplayUUID.self)
-    guard let uuid = uuidForDisplay(display)?.takeRetainedValue() else { return nil }
     let properties: [String: Any] = [
       "ReportDescriptor": Data(MacOSTouchContacts.descriptor),
       "VendorID": 0xfffe, "ProductID": 0x4350,
