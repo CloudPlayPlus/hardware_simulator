@@ -388,6 +388,24 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(HardwareSimulatorPlugin.nativeTrackpadPointDelta(.nan))
   }
 
+#if CLOUDPLAYPLUS_DMG_DISTRIBUTION
+  func testLoginWindowKeepsOnlyCursorImages() {
+    let plugin = HardwareSimulatorPlugin(session: .loginWindow)
+    let args: [String: Any] = ["callbackID": 1, "hookAll": true]
+    func call(_ name: String) {
+      plugin.handle(FlutterMethodCall(methodName: name, arguments: args)) { _ in }
+    }
+    call("hookCursorPosition")
+    XCTAssertTrue(plugin.cursorPositionCallbacks.isEmpty)
+    XCTAssertNil(plugin.cursorPositionMonitor)
+    call("hookCursorImage")
+    defer { call("unhookCursorImage") }
+    XCTAssertTrue(plugin.cursorChangedCallbacks.contains(1))
+    XCTAssertNil(plugin.cursorVisibilityTimer)
+    XCTAssertNil(plugin.lastCursorVisible)
+  }
+#endif
+
   func testCursorMonitorIncludesButtonTransitions() {
     let plugin = HardwareSimulatorPlugin()
 

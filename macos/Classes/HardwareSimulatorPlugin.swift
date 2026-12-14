@@ -117,7 +117,8 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   private var lastMouseClickCount: Int64 = 0
   private var activeMouseButtonId: Int?
   private var activeMouseClickCount: Int64 = 1
-  private let mouseEventSource = CGEventSource(stateID: .hidSystemState)
+  private let inputSession: MacInputSession
+  private let mouseEventSource: CGEventSource?
   private var injectedMouseButtonIds = Set<Int>()
   private let maxDoubleClickDistance: CGFloat = 6
   private let keyboardRepeatQueue = DispatchQueue(
@@ -126,10 +127,10 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   private var activeKeyRepeatTimer: DispatchSourceTimer?
   private var activeRepeatingWindowsKeyCode: Int?
   private var activeKeyMacCodes: [Int: CGKeyCode] = [:]
-  // Keep synthetic remote keyboard state separate from the Host's physical
+  // On the desktop, keep synthetic remote keyboard state separate from the Host's physical
   // keyboard session. This is the user-validated IME path: event flags are
   // reconstructed from remote state below, never inherited from the Host.
-  private let remoteKeyboardEventSource = CGEventSource(stateID: .privateState)
+  private let remoteKeyboardEventSource: CGEventSource?
   private var remoteCapsLockEnabled = false
   private let macOSInputSourceSnapshotLock = NSLock()
   private var cachedMacOSInputSourceClass: MacOSInputSourceClass = .unknown
@@ -150,7 +151,14 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   private var macTextInputRequestSequence: UInt64 = 0
 #endif
 
-  override init() {
+  override convenience init() {
+    self.init(session: .desktop)
+  }
+
+  init(session: MacInputSession) {
+    inputSession = session
+    mouseEventSource = CGEventSource(stateID: session.mouseState)
+    remoteKeyboardEventSource = CGEventSource(stateID: session.keyboardState)
     super.init()
 #if CLOUDPLAYPLUS_DMG_DISTRIBUTION
     macVirtualDisplayQueue.setSpecific(key: macVirtualDisplayQueueKey, value: ())
@@ -292,8 +300,18 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
 #endif
 
   public static func register(with registrar: FlutterPluginRegistrar) {
+    register(with: registrar, session: .desktop)
+  }
+
+#if CLOUDPLAYPLUS_DMG_DISTRIBUTION
+  public static func registerForLoginWindow(with registrar: FlutterPluginRegistrar) {
+    register(with: registrar, session: .loginWindow)
+  }
+#endif
+
+  private static func register(with registrar: FlutterPluginRegistrar, session: MacInputSession) {
     let channel = FlutterMethodChannel(name: "hardware_simulator", binaryMessenger: registrar.messenger)
-    let instance = HardwareSimulatorPlugin()
+    let instance = HardwareSimulatorPlugin(session: session)
     registeredInstances.add(instance)
     instance.methodChannel = channel
     instance.registrar = registrar
@@ -3414,7 +3432,9 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   }
 
   private func currentMouseLocation() -> CGPoint? {
-      return CGEvent(source: mouseEventSource)?.location ?? CGEvent(source: nil)?.location
+      return inputSession.mouseLocation {
+          CGEvent(source: mouseEventSource)?.location ?? CGEvent(source: nil)?.location
+      }
   }
 
   private func startDisplayBoundsCache() {
@@ -3713,7 +3733,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   }
 
   func performMouseScroll(dx: Double, dy: Double) {
-      let eventSource = CGEventSource(stateID: .hidSystemState)
+      let eventSource = CGEventSource(stateID: inputSession.mouseState)
 
       guard
           let verticalWheel = nativeWheelDelta(dy),
@@ -3793,7 +3813,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
           return
       }
 
-      let eventSource = CGEventSource(stateID: .hidSystemState)
+      let eventSource = CGEventSource(stateID: inputSession.mouseState)
       let wheelCount: UInt32 = horizontalPoint != 0 ? 2 : 1
       guard let scrollEvent = CGEvent(
           scrollWheelEvent2Source: eventSource,
@@ -4323,7 +4343,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   }
 
   private func pollCursorVisibility() {
-    guard !cursorChangedCallbacks.isEmpty else { return }
+    guard inputSession == .desktop, !cursorChangedCallbacks.isEmpty else { return }
 
     updateCursorVisibility(currentSystemCursorVisibility())
   }
@@ -4596,7 +4616,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
         return;
     }
 #if CLOUDPLAYPLUS_DMG_DISTRIBUTION
-    if Self.cursorBitmapChangedForVisibility(
+    if inputSession == .desktop && Self.cursorBitmapChangedForVisibility(
       previousImageHash: previousCursorVisibilityImageHash,
       currentImageHash: cursorImageHashes
     ) {
@@ -5656,10 +5676,12 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
         let buttonId = args["buttonId"] as? Int,
         let isDown = args["isDown"] as? Bool {
         // 调用鼠标移动函数
-        let pointerLocation = currentMouseLocation()
+#if CLOUDPLAYPLUS_DMG_DISTRIBUTION
+        let pointerLocation = inputSession == .desktop ? currentMouseLocation() : nil
+#endif
         performMouseButton(buttonId: buttonId, isDown: isDown)
 #if CLOUDPLAYPLUS_DMG_DISTRIBUTION
-        if buttonId == 1 && !isDown {
+        if inputSession == .desktop && buttonId == 1 && !isDown {
           inspectMacTextInputAfterRemotePointerUp(
             editFocusRequestId: args["editFocusRequestId"] as? Int,
             location: pointerLocation
@@ -5842,13 +5864,16 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
           }
 
 #if CLOUDPLAYPLUS_DMG_DISTRIBUTION
-          let visible = currentSystemCursorVisibility()
-          if lastCursorVisible == visible {
-            sendCursorVisibility(callbackID: callbackID, visible: visible)
-          } else {
-            updateCursorVisibility(visible)
+          // The viewer owns position and visibility at LoginWindow. Keep shape updates.
+          if inputSession == .desktop {
+            let visible = currentSystemCursorVisibility()
+            if lastCursorVisible == visible {
+              sendCursorVisibility(callbackID: callbackID, visible: visible)
+            } else {
+              updateCursorVisibility(visible)
+            }
+            startCursorVisibilityTimer()
           }
-          startCursorVisibilityTimer()
 #endif
          }
       else {
@@ -5879,6 +5904,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
         result(FlutterError(code: "BAD_ARGS", message: "Missing or incorrect arguments for unhookCursorImage", details: nil))
       }
     case "hookCursorPosition":
+      guard inputSession == .desktop else { result(nil); return }
       if let args = call.arguments as? [String: Any],
           let callbackID = args["callbackID"] as? Int {
           cursorPositionCallbacks.insert(callbackID)
