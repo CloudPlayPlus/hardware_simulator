@@ -91,6 +91,7 @@ struct ExclusiveInstance {
 ExclusiveInstance exclusive_instance;
 int exclusive_created_uid = -1;
 VirtualDisplay::DisplayConfig exclusive_requested_mode;
+bool desktop_icons_enabled = false;
 desktop_icons::Snapshot exclusive_icons;
 bool RestoredActiveLayout(const std::vector<DISPLAYCONFIG_PATH_INFO>& expected,
                           const std::vector<DISPLAYCONFIG_MODE_INFO>& expected_modes,
@@ -521,6 +522,13 @@ static bool RunTscon(DWORD sid) {
 
 }  // namespace
 
+void desktop_icons::SetEnabled(bool enabled) {
+    desktop_icons_enabled = enabled;
+    if (!enabled) exclusive_icons = {};
+}
+
+bool desktop_icons::IsEnabled() { return desktop_icons_enabled; }
+
 // Ensure the target interactive session is on the console so its VDD display is
 // visible. The existing Initialize()/AddDisplay() flow is unchanged; this only
 // switches the console when there is no display available AND doing so won't
@@ -660,7 +668,7 @@ int VirtualDisplayControl::AddDisplay(bool exclusive, VirtualDisplay::DisplayCon
         }))) return -1;
 
     desktop_icons::Snapshot icons;
-    if (exclusive && !pre_insert_paths.empty() && !IsSystemDisplayProcess()) {
+    if (exclusive && desktop_icons::IsEnabled() && !pre_insert_paths.empty() && !IsSystemDisplayProcess()) {
         icons = desktop_icons::Capture();
         if (!icons.ordered.empty()) {
             icons.original_layout_active = [paths = pre_insert_paths, modes = pre_insert_modes,
@@ -975,7 +983,8 @@ bool VirtualDisplayControl::ChangeDisplaySettings(int display_uid, const Virtual
     const std::wstring device(info.device_name.begin(), info.device_name.end());
     DEVMODEW current{};
     current.dmSize = sizeof(current);
-    const bool resize = EnumDisplaySettingsW(device.c_str(), ENUM_CURRENT_SETTINGS, &current) &&
+    const bool resize = desktop_icons::IsEnabled() &&
+        EnumDisplaySettingsW(device.c_str(), ENUM_CURRENT_SETTINGS, &current) &&
         (current.dmPelsWidth != static_cast<DWORD>(config.width) ||
          current.dmPelsHeight != static_cast<DWORD>(config.height));
     desktop_icons::Order before(resize ? desktop_icons::CaptureOrder() : nullptr);

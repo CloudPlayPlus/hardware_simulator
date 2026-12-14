@@ -11,6 +11,9 @@ struct Snapshot;
 #else
 #define DESKTOP_ICON_API
 #endif
+// 与虚拟屏操作同在平台线程调用。默认关闭，关闭时丢弃独占虚拟屏的图标快照。
+DESKTOP_ICON_API void SetEnabled(bool enabled);
+DESKTOP_ICON_API bool IsEnabled();
 DESKTOP_ICON_API Snapshot* CaptureOrder();
 DESKTOP_ICON_API void FreeOrder(Snapshot* snapshot);
 DESKTOP_ICON_API void RestoreOrder(const Snapshot* before, const Snapshot* original = nullptr);
