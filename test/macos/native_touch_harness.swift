@@ -1,9 +1,18 @@
 import Foundation
 import CoreGraphics
+import ColorSync
 
 @main
 struct NativeTouchTests {
   static func main() {
+    // 不创建触屏也能验证设备绑定所用的 UUID 来自所选显示器。
+    let display = CGMainDisplayID()
+    if display != kCGNullDirectDisplay && CGDisplayIsOnline(display) != 0 {
+      guard let uuid = MacOSNativeTouch.displayUUID(for: display) else {
+        preconditionFailure("在线显示器缺少触屏绑定 UUID")
+      }
+      precondition(CGDisplayGetDisplayIDFromUUID(uuid) == display)
+    }
     if #available(macOS 27.0, *) {
       // 不在测试中创建设备或请求权限；27 的接收效果另做真机验收。
     } else {
