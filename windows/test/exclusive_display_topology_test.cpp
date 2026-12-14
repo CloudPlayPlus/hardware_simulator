@@ -312,6 +312,15 @@ public:
         CHECK(!IsActive(0) && IsActive(1)); // 原 bug：保存布局仍启用实体屏。
         CHECK(!VirtualDisplayControl::SetPrimaryDisplayOnly(42));
 
+        CHECK(!desktop_icons::IsEnabled());
+        desktop_icons::SetEnabled(true);
+        CHECK(desktop_icons::IsEnabled());
+        exclusive_icons.ordered.push_back({L"old", {10, 20}});
+        desktop_icons::SetEnabled(false);
+        CHECK(!desktop_icons::IsEnabled());
+        CHECK(VirtualDisplayControl::HasPendingConfiguration());
+        desktop_icons::SetEnabled(true);
+        CHECK(exclusive_icons.ordered.empty());
         exclusive_icons.applied_width = 1920;
         apply_result = ERROR_GEN_FAILURE;
         CHECK(!VirtualDisplayControl::RestoreDisplayConfiguration());
