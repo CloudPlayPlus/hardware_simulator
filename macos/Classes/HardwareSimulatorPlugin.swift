@@ -2964,7 +2964,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
 #endif
 
   // Reverse mapping: Windows code to macOS code
-  let windowsToMacKeyMap: [Int: Int] = [
+  private static let windowsToMacKeyMap: [Int: Int] = [
       // 字母键 - 正确映射
       0x41: 0x00, // A
       0x53: 0x01, // S
@@ -3144,13 +3144,24 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
         capsLockEnabled: remoteCapsLockEnabled &&
             inputSourceClass == .keyboardLayout
       )
+      _ = Self.postKey(source: remoteKeyboardEventSource, macKeyCode: macKeyCode,
+                       isDown: isDown, flags: flags, isRepeat: isRepeat)
+  }
+
+  public static func macKeyCode(forWindowsKey code: Int) -> CGKeyCode? {
+    windowsToMacKeyMap[code].flatMap { CGKeyCode(exactly: $0) }
+  }
+
+  // Caller owns the pressed-key state. No Viewer repeat timer or global reset.
+  public static func postKey(source: CGEventSource?, macKeyCode: CGKeyCode,
+                             isDown: Bool, flags: CGEventFlags, isRepeat: Bool) -> Bool {
       // Create and post the keyboard event.
       //
       // 私有source与远端pressed表隔离本机modifier，不继承旧session-state中的Fn。
       // 普通键去掉Fn/NumPad；仅精确Ctrl+方向键补secondaryFn，macOS系统动作需要它。
       // modifier的keyUp继续从剩余pressed表构造flags，完整组合释放后不保留Fn。
       let event = CGEvent(
-        keyboardEventSource: remoteKeyboardEventSource,
+        keyboardEventSource: source,
         virtualKey: macKeyCode,
         keyDown: isDown
       )
@@ -3165,9 +3176,10 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
           )
       }
       event?.post(tap: .cghidEventTap)
+      return event != nil
   }
 
-  static func keyboardFlagsForPressedKeyCodes(
+  public static func keyboardFlagsForPressedKeyCodes(
       _ pressedKeyCodes: [CGKeyCode],
       capsLockEnabled: Bool = false
   ) -> CGEventFlags {
@@ -3367,7 +3379,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   // Function to perform key event based on Windows key code
   func PerformKeyEvent(code: Int, isDown: Bool) {
       // Reverse mapping from Windows key code to macOS key code
-      guard let rawMacKeyCode = windowsToMacKeyMap[code] else {
+      guard let rawMacKeyCode = Self.windowsToMacKeyMap[code] else {
           print("Key code \(code) not found in mapping.")
           return
       }
@@ -5200,7 +5212,9 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  private func performMacOSTextInput(_ text: String) -> Bool {
+#endif
+
+  public static func performMacOSTextInput(_ text: String) -> Bool {
     guard let codeUnits = Self.validatedMacOSTextInputCodeUnits(text) else {
       return false
     }
@@ -5234,7 +5248,6 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
     keyUp.post(tap: .cghidEventTap)
     return true
   }
-#endif
 
   // MARK: - macOS permission self-check
 
@@ -5751,7 +5764,7 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
         ))
         return
       }
-      if performMacOSTextInput(text) {
+      if Self.performMacOSTextInput(text) {
         result(nil)
       } else {
         result(FlutterError(
