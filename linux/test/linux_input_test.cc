@@ -1,8 +1,9 @@
 #include <cstdlib>
 #include <iostream>
+#include <set>
 #include <vector>
 #include <inputtino/input.hpp>
-#include "linux_keyboard.h"
+#include "linux_input_devices.h"
 #include "linux_mouse.h"
 namespace {
 struct Event { unsigned type, code; int value; };
@@ -112,5 +113,37 @@ int main() {
   mouse.move(0, 0);
   mouse.vertical_scroll(60);
   check(sum(REL_WHEEL) == 2);
-  std::cout << "Linux keyboard and scroll regression checks passed\n";
+  auto& first = LinuxInputDevices::shared();
+  auto& second = LinuxInputDevices::shared();
+  events.clear();
+  creation_error = -EACCES;
+  check(!first.keyboard_available());
+  std::string error;
+  check(!first.ensure_mouse(error) && !error.empty());
+  check(first.clear().mouse_ok && events.empty());
+  creation_error = 0;
+  const int before = created;
+  check(first.keyboard_available() && second.keyboard_available());
+  check(first.key(0x41, true) == 0 && second.key(0x41, true) == 0);
+  check(created == before + 1 && events.size() == 2);
+  check(second.key(0xA3, true) == 0);
+  check(first.ensure_mouse(error) && second.ensure_mouse(error));
+  check(error.empty() && created == before + 3);
+  first.absolute({5, 6, 100, 100});
+  first.button(inputtino::Mouse::LEFT, true);
+  second.relative(2, -1);
+  second.button(inputtino::Mouse::RIGHT, true);
+  events.clear();
+  const auto result_clear = second.clear();
+  check(result_clear.mouse_ok && result_clear.keyboard_error == 0);
+  std::set<unsigned> released;
+  for (const auto& event : events) {
+    if (event.type != EV_KEY) continue;
+    check(event.value == 0 && released.insert(event.code).second);
+  }
+  check(released == std::set<unsigned>({BTN_LEFT, BTN_RIGHT, KEY_A, KEY_RIGHTCTRL}));
+  events.clear();
+  check(first.clear().keyboard_error == 0);
+  for (const auto& event : events) check(event.type == EV_SYN);
+  std::cout << "Linux keyboard, mouse and shared cleanup checks passed\n";
 }

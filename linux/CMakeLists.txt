@@ -14,6 +14,12 @@ set(PLUGIN_NAME "hardware_simulator_plugin")
 # Any new source files that you add to the plugin should be added here.
 list(APPEND PLUGIN_SOURCES
   "hardware_simulator_plugin.cc"
+  "linux_input_devices.cc"
+  "linux_input_methods.cc"
+  "linux_display.cc"
+  "linux_capture_methods.cc"
+  "linux_text_methods.cc"
+  "linux_gamepad_methods.cc"
   "linux_gamepads.cc"
   "linux_gamescope_pointer.cc"
   "linux_mouse.cc"
@@ -169,7 +175,16 @@ target_link_libraries(${TEST_RUNNER} PRIVATE PkgConfig::GTK)
 target_link_libraries(${TEST_RUNNER} PRIVATE inputtino::libinputtino)
 target_link_libraries(${TEST_RUNNER} PRIVATE PkgConfig::X11 PkgConfig::POINTER)
 target_include_directories(${TEST_RUNNER} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(${TEST_RUNNER} PRIVATE gtest_main gmock)
+target_compile_features(${TEST_RUNNER} PRIVATE cxx_std_17)
+target_link_libraries(${TEST_RUNNER} PRIVATE gtest_main gmock ${CMAKE_DL_LIBS})
+if(IBUS_FOUND)
+  target_compile_definitions(${TEST_RUNNER} PRIVATE CPP_HAVE_IBUS)
+  target_link_libraries(${TEST_RUNNER} PRIVATE PkgConfig::IBUS)
+endif()
+if(ATSPI_FOUND)
+  target_compile_definitions(${TEST_RUNNER} PRIVATE CPP_HAVE_ATSPI)
+  target_include_directories(${TEST_RUNNER} SYSTEM PRIVATE ${ATSPI_INCLUDE_DIRS})
+endif()
 
 # Enable automatic test discovery.
 include(GoogleTest)
@@ -213,9 +228,21 @@ if(HARDWARE_SIMULATOR_INPUT_TESTS)
     target_compile_options(linux_text_input_ibus_test PRIVATE -UNDEBUG)
     target_link_libraries(linux_text_input_ibus_test PRIVATE PkgConfig::IBUS)
   endif()
-  add_executable(linux_input_test test/linux_input_test.cc linux_mouse.cc)
+  enable_testing()
+  add_executable(linux_input_state_test test/linux_input_state_test.cc)
+  target_include_directories(linux_input_state_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_features(linux_input_state_test PRIVATE cxx_std_17)
+  target_compile_options(linux_input_state_test PRIVATE -UNDEBUG)
+  add_test(NAME linux_input_state COMMAND linux_input_state_test)
+  add_test(NAME linux_gamescope_mapping COMMAND linux_gamescope_pointer_mapping_test)
+  add_executable(linux_input_test test/linux_input_test.cc linux_mouse.cc linux_input_devices.cc)
+  target_compile_features(linux_input_test PRIVATE cxx_std_17)
+  add_test(NAME linux_input_devices COMMAND linux_input_test)
   target_include_directories(linux_input_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(linux_input_test PRIVATE inputtino::libinputtino)
+  if(NOT LIBEVDEV_FOUND)
+    add_dependencies(linux_input_test libevdev)
+  endif()
   set_property(TARGET linux_input_test APPEND_STRING PROPERTY LINK_FLAGS
     " -Wl,--wrap=libevdev_uinput_create_from_device -Wl,--wrap=libevdev_uinput_destroy -Wl,--wrap=libevdev_uinput_write_event")
 endif()
@@ -232,8 +259,10 @@ if(HARDWARE_SIMULATOR_POINTER_TESTS)
     test/linux_pointer_capture_test.cc ${POINTER_PROTOCOL_SOURCES})
   target_include_directories(linux_pointer_capture_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_compile_features(linux_pointer_capture_test PRIVATE cxx_std_17)
-  target_compile_definitions(linux_pointer_capture_test PRIVATE CPP_LOG_AVAILABLE)
-  target_link_libraries(linux_pointer_capture_test PRIVATE cpp_log)
+  if(TARGET cpp_log)
+    target_compile_definitions(linux_pointer_capture_test PRIVATE CPP_LOG_AVAILABLE)
+    target_link_libraries(linux_pointer_capture_test PRIVATE cpp_log)
+  endif()
   target_compile_options(linux_pointer_capture_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
   target_link_libraries(linux_pointer_capture_test PRIVATE PkgConfig::GTK PkgConfig::X11
     PkgConfig::POINTER PkgConfig::XTST)
