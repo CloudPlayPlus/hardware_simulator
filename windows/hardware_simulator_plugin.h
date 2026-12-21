@@ -18,12 +18,12 @@
 #include "bridge/window_bindings.h"
 #include "input/mouse_injector.h"
 #include "input/runtime_lease.h"
+#include "input/win_input_runtime.h"
 
 namespace hardware_simulator {
 
 std::optional<std::int64_t> ReadOptionalInt64(const flutter::EncodableMap* args, const char* key);
 
-class WinInputRuntime;
 class PendingReplies;
 class WindowsEditingEventMonitor;
 struct WindowsTextInputDecision;
