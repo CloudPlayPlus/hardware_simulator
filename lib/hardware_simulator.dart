@@ -16,6 +16,9 @@ export 'hardware_simulator_platform_interface.dart'
         WindowsTextInputDecisionCallback;
 import 'display_data.dart';
 
+part 'src/input_devices.dart';
+part 'src/game_controller.dart';
+
 const bool _macOSDmgDistribution = bool.fromEnvironment(
   'CLOUDPLAYPLUS_DMG_DISTRIBUTION',
 );
@@ -51,152 +54,6 @@ class MacOSPermissionStatus {
         inputInjection: m['inputInjection'] ?? false,
         accessibility: m['accessibility'] ?? false,
       );
-}
-
-class HWKeyboard {
-  HWKeyboard();
-  void performKeyEvent(int keyCode, bool isDown) {
-    HardwareSimulatorPlatform.instance.performKeyEvent(keyCode, isDown);
-  }
-
-  Future<Map<String, dynamic>> getLinuxTextInputSetup() =>
-      HardwareSimulatorPlatform.instance.getLinuxTextInputSetup();
-
-  Future<bool> setLinuxTextInputSetup(String expected, String value) =>
-      HardwareSimulatorPlatform.instance
-          .setLinuxTextInputSetup(expected, value);
-
-  Future<bool> isLinuxEditFocusAvailable() =>
-      HardwareSimulatorPlatform.instance.isLinuxEditFocusAvailable();
-
-  Future<bool> isLinuxTextInputAvailable() =>
-      HardwareSimulatorPlatform.instance.isLinuxTextInputAvailable();
-
-  Future<int> prepareLinuxTextInput() =>
-      HardwareSimulatorPlatform.instance.prepareLinuxTextInput();
-
-  Future<void> finishLinuxTextInput(int token, int backspaces, String text) =>
-      HardwareSimulatorPlatform.instance
-          .finishLinuxTextInput(token, backspaces, text);
-
-  /// Injects committed text without exposing its contents to Dart-side logs.
-  Future<void> performTextInput(String text) {
-    return HardwareSimulatorPlatform.instance.performTextInput(text);
-  }
-}
-
-class HWMouse {
-  HWMouse();
-
-  /// Opt in to sampled geometry logs on Windows for this app instance.
-  set windowsMappingDiagnostics(bool enabled) =>
-      HardwareSimulatorPlatform.instance.windowsMappingDiagnostics = enabled;
-
-  void performMouseMoveRelative(double deltax, double deltay, int screenId) {
-    HardwareSimulatorPlatform.instance
-        .performMouseMoveRelative(deltax, deltay, screenId);
-  }
-
-  void performMouseMoveAbsl(double percentx, double percenty, int screenId) {
-    HardwareSimulatorPlatform.instance
-        .performMouseMoveAbsl(percentx, percenty, screenId);
-  }
-
-  void performMouseMoveToWindowPosition(double percentx, double percenty) {
-    HardwareSimulatorPlatform.instance
-        .performMouseMoveToWindowPosition(percentx, percenty);
-  }
-
-  // mouse left button id 1, right button id 3
-  void performMouseClick(
-    int buttonId,
-    bool isDown, {
-    int? editFocusRequestId,
-  }) {
-    HardwareSimulatorPlatform.instance.performMouseClick(
-      buttonId,
-      isDown,
-      editFocusRequestId: editFocusRequestId,
-    );
-  }
-
-  /// Injects a canonical logical scroll delta.
-  ///
-  /// Positive x scrolls right and positive y scrolls down. Platform
-  /// implementations convert these values to their native wheel conventions.
-  void performMouseScroll(double dx, double dy) {
-    HardwareSimulatorPlatform.instance.performMouseScroll(dx, dy);
-  }
-
-  /// Injects a continuous precision-trackpad delta without discarding
-  /// fractional pixels.
-  ///
-  /// Positive x scrolls right and positive y scrolls down. Platforms without
-  /// a native precise path may fall back to ordinary scroll injection.
-  void performTrackpadScroll(
-    double dx,
-    double dy, {
-    TrackpadScrollPhase phase = TrackpadScrollPhase.none,
-    bool isMomentum = false,
-  }) {
-    HardwareSimulatorPlatform.instance.performTrackpadScroll(
-      dx,
-      dy,
-      phase: phase,
-      isMomentum: isMomentum,
-    );
-  }
-}
-
-class GameController {
-  int controllerId;
-
-  GameController(this.controllerId);
-  static int _nextRumbleToken = 0;
-  final int _rumbleToken = ++_nextRumbleToken;
-  bool _disposed = false;
-  Future<void>? _disposal;
-  Stream<GamepadRumbleEvent> get rumbleEvents =>
-      HardwareSimulatorPlatform.instance.gamepadRumbleEvents.where((event) =>
-          !_disposed &&
-          event.controllerId == controllerId &&
-          event.token == _rumbleToken);
-  Future<void> enableRumbleFeedback() async {
-    if (_disposed) throw StateError('Game controller has been disposed');
-    await HardwareSimulatorPlatform.instance
-        .subscribeGamepadRumble(controllerId, _rumbleToken);
-  }
-
-  static Future<GameController?> createGameController() async {
-    int id = await HardwareSimulatorPlatform.instance.createGameController();
-    // creation failed.
-    if (id < 0) return null;
-    return GameController(id);
-  }
-
-  Future<void> dispose() {
-    if (_disposal != null) return _disposal!;
-    if (_disposed || controllerId < 0) return Future<void>.value();
-    _disposed = true;
-    return _disposal = _removeController();
-  }
-
-  Future<void> _removeController() async {
-    try {
-      await HardwareSimulatorPlatform.instance
-          .removeGameController(controllerId);
-    } catch (_) {
-      _disposed = false;
-      _disposal = null;
-      rethrow;
-    }
-  }
-
-  Future<void> simulate(String action) async {
-    if (_disposed) throw StateError('Game controller has been disposed');
-    await HardwareSimulatorPlatform.instance
-        .doControllerAction(controllerId, action);
-  }
 }
 
 class HardwareSimulator {

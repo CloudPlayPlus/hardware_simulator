@@ -6,6 +6,7 @@
 import 'package:hardware_simulator/hardware_simulator_platform_interface.dart';
 import 'package:flutter_web_plugins/flutter_web_plugins.dart';
 import 'package:web/web.dart' as web;
+import 'src/callback_dispatch.dart';
 
 /// A web implementation of the HardwareSimulatorPlatform of the HardwareSimulator plugin.
 class HardwareSimulatorPluginWeb extends HardwareSimulatorPlatform {
@@ -62,17 +63,13 @@ class HardwareSimulatorPluginWeb extends HardwareSimulatorPlatform {
       // 使用 movementX 和 movementY 获取相对位移
       double dx = event.movementX.toDouble();
       double dy = event.movementY.toDouble();
-      for (var callback in cursorMovedCallbacks) {
-        callback(dx, dy);
-      }
+      dispatchPair(cursorMovedCallbacks, dx, dy);
     });
 
     web.EventStreamProviders.wheelEvent.forTarget(web.document).listen((event) {
       double dx = event.deltaX.toDouble();
       double dy = event.deltaY.toDouble();
-      for (var callback in cursorWheelCallbacks) {
-        callback(dx, dy);
-      }
+      dispatchPair(cursorWheelCallbacks, dx, dy);
     });
 
     web.EventStreamProviders.mouseDownEvent
@@ -82,9 +79,7 @@ class HardwareSimulatorPluginWeb extends HardwareSimulatorPlatform {
       if (webToWindowsMouseButtonMap.containsKey(buttonId)) {
         buttonId = webToWindowsMouseButtonMap[buttonId]!;
       }
-      for (var callback in cursorPressedCallbacks) {
-        callback(buttonId, true);
-      }
+      dispatchPair(cursorPressedCallbacks, buttonId, true);
     });
 
     web.EventStreamProviders.mouseUpEvent
@@ -93,9 +88,7 @@ class HardwareSimulatorPluginWeb extends HardwareSimulatorPlatform {
       int buttonId = event.button;
       if (webToWindowsMouseButtonMap.containsKey(buttonId)) {
         buttonId = webToWindowsMouseButtonMap[buttonId]!;
-        for (var callback in cursorPressedCallbacks) {
-          callback(buttonId, false);
-        }
+        dispatchPair(cursorPressedCallbacks, buttonId, false);
       }
     });
 
