@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hardware_simulator/hardware_simulator.dart';
-import 'package:hardware_simulator/hardware_simulator_platform_interface.dart';
 
 class FPSGameExample extends StatefulWidget {
   const FPSGameExample({Key? key}) : super(key: key);
