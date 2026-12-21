@@ -15,12 +15,12 @@ int main() {
     late_callback_dropped = !registry.Lookup(old_cookie).has_value();
   });
   registry.Remove(old_cookie);
-  const auto new_cookie = registry.Register({1, 2, 18, 1});
+  const auto new_cookie = registry.Register({1, 2, 18, 1, 99});
   reused.set_value();
   callback.join();
   const auto replacement = registry.Lookup(new_cookie);
   if (!late_callback_dropped || old_cookie == new_cookie || !replacement ||
-      replacement->token != 18 || !copied_callback ||
+      replacement->owner != 99 || replacement->token != 18 || !copied_callback ||
       copied_callback->token != 17) {
     return 1;
   }

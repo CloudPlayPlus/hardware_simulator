@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <functional>
+#include <unordered_map>
 
 /**
  * Smart Keyboard Blocker - Only blocks keys when the current app has focus

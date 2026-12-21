@@ -18,6 +18,28 @@ set(PLUGIN_NAME "hardware_simulator_plugin")
 
 # Any new source files that you add to the plugin should be added here.
 list(APPEND PLUGIN_SOURCES
+  "bridge/display_methods.cpp"
+  "bridge/gamepad_methods.cpp"
+  "bridge/method_call_router.cpp"
+  "bridge/observer_methods.cpp"
+  "bridge/pending_replies.cpp"
+  "bridge/pending_replies.h"
+  "bridge/reply_table.h"
+  "bridge/system_methods.cpp"
+  "bridge/window_bindings.cpp"
+  "bridge/window_bindings.h"
+  "input/dispatch_policy.h"
+  "input/input_dispatcher.cpp"
+  "input/input_dispatcher.h"
+  "input/keyboard_injector.h"
+  "input/mouse_injector.cpp"
+  "input/mouse_injector.h"
+  "input/repeat_monitor.h"
+  "input/runtime_lease.h"
+  "input/touch_pen_controller.cpp"
+  "input/touch_pen_controller.h"
+  "input/win_input_runtime.cpp"
+  "input/win_input_runtime.h"
   "desktop_service_input_client.cpp"
   "desktop_service_input_client.h"
   "hardware_simulator_plugin.cpp"
@@ -102,7 +124,7 @@ include_directories(
 )
 target_include_directories(${PLUGIN_NAME} INTERFACE
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin 
+target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin
   "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vigembus/lib/x64/ViGEmClient.lib"
   setupapi
   cfgmgr32
@@ -129,12 +151,12 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     "desktop_icon_layout.cpp"
     "desktop_service_input_client.cpp"
   )
-  
+
   target_compile_options(virtual_display_example PRIVATE /wd"4245" /wd"4505")
-  target_include_directories(virtual_display_example PRIVATE 
+  target_include_directories(virtual_display_example PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
   )
-  
+
   # Link necessary libraries for the example
   target_link_libraries(virtual_display_example PRIVATE)
 endif()
@@ -197,11 +219,6 @@ if(include_${PROJECT_NAME}_tests)
   include(GoogleTest)
   gtest_discover_tests(${TEST_RUNNER})
 
-  add_executable(rumble_callback_registry_test
-    "test/rumble_callback_registry_test.cpp")
-  target_compile_features(rumble_callback_registry_test PRIVATE cxx_std_17)
-  add_test(NAME rumble_callback_registry_test COMMAND rumble_callback_registry_test)
-
   # The example opts into tests as part of its normal build. Run the registered
   # cases as well as compiling them so assertion failures fail validation.
   add_custom_target(${TEST_RUNNER}_run ALL
@@ -209,7 +226,7 @@ if(include_${PROJECT_NAME}_tests)
       --test-dir "${CMAKE_BINARY_DIR}"
       --build-config "$<CONFIG>"
       --output-on-failure
-    DEPENDS ${TEST_RUNNER} rumble_callback_registry_test pointer_coordinates_test desktop_service_input_client_test cursor_position_snapshot_test cursor_visibility_snapshot_test display_restore_client_test exclusive_display_topology_test
+    DEPENDS ${TEST_RUNNER} input_builder_test runtime_contract_test rumble_callback_registry_test pointer_coordinates_test desktop_service_input_client_test cursor_position_snapshot_test cursor_visibility_snapshot_test display_restore_client_test exclusive_display_topology_test
     USES_TERMINAL
   )
 endif()

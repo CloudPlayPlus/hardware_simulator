@@ -2,6 +2,28 @@ cmake_minimum_required(VERSION 3.14)
 project(hardware_simulator_input_tests LANGUAGES CXX)
 enable_testing()
 
+add_executable(runtime_contract_test runtime_contract_test.cpp)
+target_compile_features(runtime_contract_test PRIVATE cxx_std_17)
+add_test(NAME runtime_contract COMMAND runtime_contract_test)
+add_executable(rumble_callback_registry_test rumble_callback_registry_test.cpp)
+target_compile_features(rumble_callback_registry_test PRIVATE cxx_std_17)
+add_test(NAME rumble_callback_registry_test COMMAND rumble_callback_registry_test)
+
+if(MSVC)
+  target_compile_options(runtime_contract_test PRIVATE /W4 /WX /EHsc /utf-8)
+endif()
+if(NOT WIN32)
+  return()
+endif()
+
+add_executable(input_builder_test input_builder_test.cpp ../input/mouse_injector.cpp
+  ../input/touch_pen_controller.cpp)
+target_compile_features(input_builder_test PRIVATE cxx_std_17)
+target_compile_options(input_builder_test PRIVATE /W4 /WX /EHsc /utf-8 /wd4191 /wd4245)
+target_link_libraries(input_builder_test PRIVATE user32)
+add_test(NAME input_builder COMMAND input_builder_test)
+
+
 add_executable(display_handoff_ready_test display_handoff_ready_test.cpp)
 target_compile_features(display_handoff_ready_test PRIVATE cxx_std_17)
 target_compile_options(display_handoff_ready_test PRIVATE /W4 /WX /utf-8)

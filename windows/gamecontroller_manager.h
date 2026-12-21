@@ -12,9 +12,9 @@ class GameControllerManager {
 public:
   static int CreateGameController();
   static bool RemoveGameController(int id);
-  static bool SubscribeRumble(int id, int token, HWND window, UINT message);
-  static bool ResolveRumble(WPARAM cookie, int& id, int& token);
-  static void StopRumbleNotifications();
+  static bool SubscribeRumble(int id, int token, HWND window, UINT message, uintptr_t owner);
+  static bool ResolveRumble(uintptr_t owner, WPARAM cookie, int& id, int& token);
+  static void StopRumbleNotifications(uintptr_t owner);
   static bool DoControllerAction(int id, std::string& action);
 
 private:

@@ -11,6 +11,7 @@ struct RumbleCallbackData {
   unsigned int message;
   int token;
   int controller_id;
+  uintptr_t owner = 0;
 };
 
 // ViGEm unregister does not join callbacks. An opaque, never-reused cookie

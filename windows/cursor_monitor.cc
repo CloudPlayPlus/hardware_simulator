@@ -478,7 +478,7 @@ void SyncCursorImage() {
     lastHCursor = ci.hCursor;
     HANDLE h = GetCursorHandle(ci.hCursor);
     if (h != NULL) {
-        for (auto callback : callbacks) {
+        for (const auto& callback : decltype(callbacks)(callbacks)) {
             if (!hookAllCursorImage[callback.first]) {
                 callback.second(CPP_CURSOR_UPDATED_DEFAULT, (int)reinterpret_cast<intptr_t>(h), {});
             } else {
@@ -518,7 +518,7 @@ void SyncCursorImage() {
         std::unique_ptr<uint32_t[]> image = std::move(
             CreateMouseCursorFromHCursor(hdc, ci.hCursor, &width, &height, &hotX, &hotY));
         ReleaseDC(nullptr, hdc);
-        for (auto callback : callbacks) {
+        for (const auto& callback : decltype(callbacks)(callbacks)) {
             const float source_device_pixel_ratio =
                 CursorSourceDevicePixelRatioForCallback(callback.first);
             unsigned int hash = CursorBitmapHash(
@@ -605,7 +605,7 @@ void SyncCursorVisibility(std::optional<long long> new_callback_id = std::nullop
         position = CursorPositionPayload(mouse->xPercent, mouse->yPercent);
     }
     lastCursorVisibility = visibility;
-    for (const auto& entry : callbacks) {
+    for (const auto& entry : decltype(callbacks)(callbacks)) {
         if (changed || new_callback_id == entry.first) {
             entry.second(*visibility, screen_id, position);
         }
@@ -657,7 +657,7 @@ void CursorChangedEventProc(HWINEVENTHOOK hook,
                     hasLastCursorPos = true;
                     
                     // Notify all position callbacks with direct double values
-                    for (auto& callback : positionCallbacks) {
+                    for (const auto& callback : decltype(positionCallbacks)(positionCallbacks)) {
                         callback.second(CPP_CURSOR_POSITION_CHANGED, mousePos->screenId, mousePos->xPercent, mousePos->yPercent);
                     }
                 }

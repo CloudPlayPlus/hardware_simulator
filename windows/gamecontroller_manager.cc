@@ -10,7 +10,7 @@ bool GameControllerManager::initialized = false;
 std::array<PVIGEM_TARGET, 4> GameControllerManager::controllers = {};
 
 namespace {
-struct RumbleContext { HWND window = nullptr; UINT message = 0; int token = 0; int id = 0; bool registered = false; uintptr_t cookie = 0; };
+struct RumbleContext { HWND window = nullptr; UINT message = 0; int token = 0; int id = 0; bool registered = false; uintptr_t cookie = 0; uintptr_t owner = 0; };
 std::array<RumbleContext, 4> rumble_contexts;
 RumbleCallbackRegistry& RumbleCallbacks() {
   // SDK callbacks can outlive plugin teardown. The registry has process
@@ -32,23 +32,23 @@ void CALLBACK OnRumble(PVIGEM_CLIENT, PVIGEM_TARGET, UCHAR large_motor, UCHAR sm
 }
 }
 
-bool GameControllerManager::ResolveRumble(WPARAM cookie, int& id, int& token) {
+bool GameControllerManager::ResolveRumble(uintptr_t owner, WPARAM cookie, int& id, int& token) {
   // Resolve on the same window thread that handles subscribe/remove. A
   // callback may have copied its metadata before its registration was removed.
   const auto context = RumbleCallbacks().Lookup(cookie);
-  if (!context) return false;
+  if (!context || context->owner != owner) return false;
   id = context->controller_id;
   token = context->token;
   return true;
 }
 
-bool GameControllerManager::SubscribeRumble(int id, int token, HWND window, UINT message) {
+bool GameControllerManager::SubscribeRumble(int id, int token, HWND window, UINT message, uintptr_t owner) {
   if (id < 1 || id > 4 || !controllers[id - 1] || !window || !message) return false;
   auto& context = rumble_contexts[id - 1];
   UnregisterRumble(controllers[id - 1], context);
-  const auto cookie = RumbleCallbacks().Register({reinterpret_cast<uintptr_t>(window), message, token, id});
+  const auto cookie = RumbleCallbacks().Register({reinterpret_cast<uintptr_t>(window), message, token, id, owner});
   if (!cookie) return false;
-  context = {window, message, token, id, false, cookie};
+  context = {window, message, token, id, false, cookie, owner};
   const auto status = vigem_target_x360_register_notification(vigem_client, controllers[id - 1], OnRumble, reinterpret_cast<LPVOID>(cookie));
   context.registered = VIGEM_SUCCESS(status);
   if (!context.registered) {
@@ -58,9 +58,9 @@ bool GameControllerManager::SubscribeRumble(int id, int token, HWND window, UINT
   return context.registered;
 }
 
-void GameControllerManager::StopRumbleNotifications() {
+void GameControllerManager::StopRumbleNotifications(uintptr_t owner) {
   for (int i = 0; i < 4; ++i) {
-    if (controllers[i] && rumble_contexts[i].registered) {
+    if (controllers[i] && rumble_contexts[i].registered && rumble_contexts[i].owner == owner) {
       UnregisterRumble(controllers[i], rumble_contexts[i]);
     }
   }
@@ -135,7 +135,7 @@ bool GameControllerManager::RemoveGameController(int id) {
         CPPLOG_ERROR("GAMEPAD", "Game controller removal failed: 0x%X",
                      static_cast<unsigned int>(pir));
         const auto& context = rumble_contexts[index];
-        if (had_rumble && !SubscribeRumble(id, context.token, context.window, context.message)) {
+        if (had_rumble && !SubscribeRumble(id, context.token, context.window, context.message, context.owner)) {
           CPPLOG_WARN("GAMEPAD", "Unable to restore gamepad rumble notification");
         }
         return false;
