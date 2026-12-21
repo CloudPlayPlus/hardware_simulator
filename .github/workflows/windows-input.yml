@@ -23,3 +23,9 @@ jobs:
       - name: Build example and run plugin CTest suite
         working-directory: example
         run: flutter build windows --debug
+      - name: Verify notification reply test is registered and passes
+        working-directory: example
+        run: >-
+          ctest --test-dir build/windows/x64 -C Debug
+          -R "HardwareSimulatorPlugin[.]ShowNotificationRepliesExactlyOnce$"
+          --no-tests=error --output-on-failure --timeout 30
