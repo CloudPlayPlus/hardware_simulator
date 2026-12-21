@@ -96,6 +96,8 @@ void main() {
     expect(tokens, hasLength(2));
     expect(nativeTokens, Platform.isLinux ? isEmpty : equals(tokens));
     expect(tokens[0], isNot(tokens[1]));
+    // Linux skips native subscription, so install the synthetic event handler.
+    if (Platform.isLinux) platform.init();
     final events = <GamepadRumbleEvent>[];
     final subscription = replacement.rumbleEvents.listen(events.add);
     addTearDown(subscription.cancel);
