@@ -14,20 +14,20 @@ set(PLUGIN_NAME "hardware_simulator_plugin")
 # Any new source files that you add to the plugin should be added here.
 list(APPEND PLUGIN_SOURCES
   "hardware_simulator_plugin.cc"
-  "linux_input_devices.cc"
-  "linux_input_methods.cc"
-  "linux_display.cc"
-  "linux_capture_methods.cc"
-  "linux_text_methods.cc"
-  "linux_gamepad_methods.cc"
-  "linux_gamepads.cc"
-  "linux_gamescope_pointer.cc"
-  "linux_mouse.cc"
-  "linux_pointer_capture.cc"
-  "linux_immersive_input.cc"
-  "linux_edit_focus.cc"
-  "linux_text_input.cc"
-  "linux_text_input_setup.cc"
+  "input/linux_input_devices.cc"
+  "bridge/linux_input_methods.cc"
+  "display/linux_display.cc"
+  "bridge/linux_capture_methods.cc"
+  "bridge/linux_text_methods.cc"
+  "bridge/linux_gamepad_methods.cc"
+  "gamepad/linux_gamepads.cc"
+  "display/linux_gamescope_pointer.cc"
+  "input/linux_mouse.cc"
+  "capture/linux_pointer_capture.cc"
+  "capture/linux_immersive_input.cc"
+  "capture/linux_edit_focus.cc"
+  "input/linux_text_input.cc"
+  "input/linux_text_input_setup.cc"
 )
 
 # Define the plugin library target. Its name must not be changed (see comment
@@ -201,7 +201,7 @@ if(HARDWARE_SIMULATOR_INPUT_TESTS)
   target_compile_features(linux_gamescope_pointer_mapping_test PRIVATE cxx_std_17)
   target_compile_options(linux_gamescope_pointer_mapping_test PRIVATE -UNDEBUG)
   if(ATSPI_FOUND)
-    add_executable(linux_edit_focus_test test/linux_edit_focus_test.cc linux_edit_focus.cc)
+    add_executable(linux_edit_focus_test test/linux_edit_focus_test.cc capture/linux_edit_focus.cc)
     target_include_directories(linux_edit_focus_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(linux_edit_focus_test PRIVATE CPP_HAVE_ATSPI)
     target_compile_options(linux_edit_focus_test PRIVATE -UNDEBUG)
@@ -213,16 +213,16 @@ if(HARDWARE_SIMULATOR_INPUT_TESTS)
       target_link_libraries(linux_edit_focus_test PRIVATE cpp_log)
     endif()
   endif()
-  add_executable(linux_text_input_setup_test test/linux_text_input_setup_test.cc linux_text_input_setup.cc)
+  add_executable(linux_text_input_setup_test test/linux_text_input_setup_test.cc input/linux_text_input_setup.cc)
   target_include_directories(linux_text_input_setup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(linux_text_input_setup_test PRIVATE PkgConfig::GTK)
   target_compile_options(linux_text_input_setup_test PRIVATE -UNDEBUG)
-  add_executable(linux_text_input_test test/linux_text_input_test.cc linux_text_input.cc)
+  add_executable(linux_text_input_test test/linux_text_input_test.cc input/linux_text_input.cc)
   target_include_directories(linux_text_input_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(linux_text_input_test PRIVATE flutter PkgConfig::GTK)
   target_compile_options(linux_text_input_test PRIVATE -UNDEBUG)
   if(IBUS_FOUND)
-    add_executable(linux_text_input_ibus_test test/linux_text_input_ibus_test.cc linux_text_input.cc)
+    add_executable(linux_text_input_ibus_test test/linux_text_input_ibus_test.cc input/linux_text_input.cc)
     target_include_directories(linux_text_input_ibus_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(linux_text_input_ibus_test PRIVATE CPP_HAVE_IBUS)
     target_compile_options(linux_text_input_ibus_test PRIVATE -UNDEBUG)
@@ -235,7 +235,7 @@ if(HARDWARE_SIMULATOR_INPUT_TESTS)
   target_compile_options(linux_input_state_test PRIVATE -UNDEBUG)
   add_test(NAME linux_input_state COMMAND linux_input_state_test)
   add_test(NAME linux_gamescope_mapping COMMAND linux_gamescope_pointer_mapping_test)
-  add_executable(linux_input_test test/linux_input_test.cc linux_mouse.cc linux_input_devices.cc)
+  add_executable(linux_input_test test/linux_input_test.cc input/linux_mouse.cc input/linux_input_devices.cc)
   target_compile_features(linux_input_test PRIVATE cxx_std_17)
   add_test(NAME linux_input_devices COMMAND linux_input_test)
   target_include_directories(linux_input_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -255,7 +255,7 @@ endif()
 option(HARDWARE_SIMULATOR_POINTER_TESTS "Build isolated Linux pointer capture integration test" OFF)
 if(HARDWARE_SIMULATOR_POINTER_TESTS)
   pkg_check_modules(XTST REQUIRED IMPORTED_TARGET xtst)
-  add_executable(linux_pointer_capture_test linux_pointer_capture.cc
+  add_executable(linux_pointer_capture_test capture/linux_pointer_capture.cc
     test/linux_pointer_capture_test.cc ${POINTER_PROTOCOL_SOURCES})
   target_include_directories(linux_pointer_capture_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_compile_features(linux_pointer_capture_test PRIVATE cxx_std_17)
@@ -269,7 +269,7 @@ if(HARDWARE_SIMULATOR_POINTER_TESTS)
 endif()
 
 if(HARDWARE_SIMULATOR_POINTER_TESTS)
-  add_executable(linux_immersive_input_test linux_immersive_input.cc
+  add_executable(linux_immersive_input_test capture/linux_immersive_input.cc
     test/linux_immersive_input_test.cc ${POINTER_PROTOCOL_SOURCES})
   target_include_directories(linux_immersive_input_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_compile_features(linux_immersive_input_test PRIVATE cxx_std_17)

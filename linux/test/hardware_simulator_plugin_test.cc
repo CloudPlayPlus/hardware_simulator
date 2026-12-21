@@ -6,8 +6,8 @@
 
 #include "include/hardware_simulator/hardware_simulator_plugin.h"
 #include "hardware_simulator_plugin_private.h"
-#include "linux_session.h"
-#include "linux_mouse_state.h"
+#include "../bridge/linux_session.h"
+#include "../input/linux_mouse_state.h"
 
 // This demonstrates a simple unit test of the C portion of this plugin's
 // implementation.

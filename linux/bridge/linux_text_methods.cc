@@ -1,9 +1,9 @@
-#include "hardware_simulator_plugin_private.h"
-#include "linux_input_devices.h"
+#include "../hardware_simulator_plugin_private.h"
+#include "../input/linux_input_devices.h"
 #include "linux_method_helpers.h"
 #include "linux_session.h"
-#include "linux_text_input.h"
-#include "linux_text_input_setup.h"
+#include "../input/linux_text_input.h"
+#include "../input/linux_text_input_setup.h"
 
 using namespace linux_methods;
 

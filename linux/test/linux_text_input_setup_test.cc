@@ -1,4 +1,4 @@
-#include "linux_text_input_setup.h"
+#include "../input/linux_text_input_setup.h"
 #include <cassert>
 
 int main() {

@@ -3,8 +3,8 @@
 #include <set>
 #include <vector>
 #include <inputtino/input.hpp>
-#include "linux_input_devices.h"
-#include "linux_mouse.h"
+#include "../input/linux_input_devices.h"
+#include "../input/linux_mouse.h"
 namespace {
 struct Event { unsigned type, code; int value; };
 std::vector<Event> events;

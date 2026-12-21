@@ -1,5 +1,5 @@
 // 在隔离 Xvfb 或嵌套 Weston 中运行，不能使用用户的真实 DISPLAY。
-#include "../linux_pointer_capture.h"
+#include "../capture/linux_pointer_capture.h"
 #include <gdk/gdkx.h>
 #include <X11/extensions/XTest.h>
 #include <cassert>

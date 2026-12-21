@@ -3,7 +3,7 @@
 #include <cmath>
 #include <map>
 
-#include "linux_display.h"
+#include "../display/linux_display.h"
 
 // About 100 conventional wheel notches at 120 units per notch.
 constexpr double kMaxLinuxWheelDistance = 12000.0;

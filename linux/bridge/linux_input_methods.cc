@@ -1,7 +1,7 @@
 #include <climits>
 
-#include "linux_display.h"
-#include "linux_input_devices.h"
+#include "../display/linux_display.h"
+#include "../input/linux_input_devices.h"
 #include "linux_method_helpers.h"
 #include "linux_session.h"
 

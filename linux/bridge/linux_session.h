@@ -4,11 +4,11 @@
 
 #include <memory>
 
-#include "linux_edit_focus.h"
-#include "linux_gamepads.h"
-#include "linux_gamescope_pointer.h"
-#include "linux_immersive_input.h"
-#include "linux_pointer_capture.h"
+#include "../capture/linux_edit_focus.h"
+#include "../gamepad/linux_gamepads.h"
+#include "../display/linux_gamescope_pointer.h"
+#include "../capture/linux_immersive_input.h"
+#include "../capture/linux_pointer_capture.h"
 
 // All callbacks run on the GLib platform context. The method channel owns
 // its handler, so this binding holds only a borrowed pointer.

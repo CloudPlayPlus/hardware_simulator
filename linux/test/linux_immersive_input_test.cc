@@ -1,5 +1,5 @@
 // 仅在隔离 Xvfb 中运行。
-#include "../linux_immersive_input.h"
+#include "../capture/linux_immersive_input.h"
 #include <gdk/gdkx.h>
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>

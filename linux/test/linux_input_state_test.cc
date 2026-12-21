@@ -2,7 +2,7 @@
 #include <limits>
 #include <utility>
 
-#include "linux_mouse_state.h"
+#include "../input/linux_mouse_state.h"
 
 struct RecordingMouse {
   enum MOUSE_BUTTON { LEFT, RIGHT };

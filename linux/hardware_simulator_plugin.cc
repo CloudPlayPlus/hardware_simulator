@@ -3,8 +3,8 @@
 #include <sys/utsname.h>
 
 #include "hardware_simulator_plugin_private.h"
-#include "linux_method_helpers.h"
-#include "linux_session.h"
+#include "bridge/linux_method_helpers.h"
+#include "bridge/linux_session.h"
 
 using namespace linux_methods;
 

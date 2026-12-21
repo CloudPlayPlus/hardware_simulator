@@ -1,6 +1,6 @@
 #include <dlfcn.h>
 
-#include "linux_display.h"
+#include "../display/linux_display.h"
 #include "linux_method_helpers.h"
 #include "linux_session.h"
 

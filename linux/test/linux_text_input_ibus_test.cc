@@ -1,4 +1,4 @@
-#include "linux_text_input.h"
+#include "../input/linux_text_input.h"
 #include <ibus.h>
 #include <cassert>
 #include <functional>
