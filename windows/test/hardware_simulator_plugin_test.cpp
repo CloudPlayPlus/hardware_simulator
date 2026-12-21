@@ -29,6 +29,13 @@ void BindCursorSourceDevicePixelRatio(long long callback_id,
 float CursorSourceDevicePixelRatioForCallback(long long callback_id);
 void UnbindCursorSourceDevicePixelRatio(long long callback_id);
 
+#include "bridge/notification_window.h"
+
+static std::vector<std::wstring> notifications;
+void NotificationWindow::Show(const std::wstring& message) {
+  notifications.push_back(message);
+}
+
 namespace hardware_simulator {
 namespace test {
 
@@ -155,6 +162,23 @@ TEST(HardwareSimulatorPlugin, SameCallbackIdSurvivesEitherEngineExiting) {
     EXPECT_EQ(first.sent, first_leaves ? 1 : 2);
     EXPECT_EQ(second.sent, first_leaves ? 2 : 1);
   }
+}
+
+TEST(HardwareSimulatorPlugin, ShowNotificationRepliesExactlyOnce) {
+  HardwareSimulatorPlugin plugin;
+  notifications.clear();
+  int replies = 0;
+  EncodableMap args{{EncodableValue("content"), EncodableValue("test message")}};
+  plugin.HandleMethodCall(
+      MethodCall("showNotification", std::make_unique<EncodableValue>(args)),
+      std::make_unique<MethodResultFunctions<>>(
+          [&](const EncodableValue* value) {
+            EXPECT_EQ(value, nullptr);
+            ++replies;
+          }, nullptr, nullptr));
+  EXPECT_EQ(replies, 1);
+  ASSERT_EQ(notifications.size(), 1u);
+  EXPECT_EQ(notifications.front(), L"test message");
 }
 
 TEST(HardwareSimulatorPlugin, GetPlatformVersion) {

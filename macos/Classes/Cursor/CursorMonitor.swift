@@ -38,6 +38,8 @@ final class CursorMonitor {
   }
 
 #if DEBUG
+  var setSystemLockForTesting: ((Bool) -> Void)?
+  var localMonitorForTesting: AnyObject? { monitor as AnyObject? }
   var cursorSeedRefreshHandlerForTesting: (() -> Void)?
   var cursorSeedProducerActiveForTesting: Bool {
     cursorSeedProducerActive
@@ -74,9 +76,20 @@ final class CursorMonitor {
 
   private var locked = false
 
+  private func setSystemLock(_ enabled: Bool) {
+#if DEBUG
+    if let override = setSystemLockForTesting {
+      override(enabled)
+      return
+    }
+#endif
+    CGAssociateMouseAndMouseCursorPosition(enabled ? 0 : 1)
+    if enabled { NSCursor.hide() } else { NSCursor.unhide() }
+  }
+
   private func unlock() {
-    CGAssociateMouseAndMouseCursorPosition(1)
-    NSCursor.unhide()
+    guard locked else { return }
+    setSystemLock(false)
     locked = false
   }
 
@@ -856,8 +869,7 @@ final class CursorMonitor {
     case "lockCursor":
       guard !locked else { result(nil); return }
       locked = true
-      CGAssociateMouseAndMouseCursorPosition(0)
-      NSCursor.hide()
+      setSystemLock(true)
       startTrackingMouse()
       result(nil)
     case "unlockCursor":

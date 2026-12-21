@@ -141,5 +141,25 @@ internal class MobileInputTest {
     plugin.onMethodCall(MethodCall("lockCursor", null), result)
     repeat(2) { plugin.onMethodCall(MethodCall("unlockCursor", null), result) }
     verify(next, times(2)).registerLockedKeyEventHandler(null)
+
+    // An unlock while there is no Activity must cancel the pending re-lock.
+    plugin.onMethodCall(MethodCall("lockCursor", null), result)
+    plugin.onDetachedFromActivityForConfigChanges()
+    plugin.onMethodCall(MethodCall("unlockCursor", null), result)
+    val third = host()
+    plugin.onReattachedToActivityForConfigChanges(third)
+    val bridge = third.activity as HardwareSimulatorActivityBridge
+    verify(bridge, never()).registerLockedKeyEventHandler(notNull())
+
+    // A normal detach must not transfer capture to a different Activity.
+    plugin.onMethodCall(MethodCall("lockCursor", null), result)
+    verify(bridge).registerLockedKeyEventHandler(notNull())
+    plugin.onDetachedFromActivity()
+    verify(bridge).registerLockedKeyEventHandler(null)
+    val fourth = host()
+    plugin.onAttachedToActivity(fourth)
+    verify(fourth.activity as HardwareSimulatorActivityBridge, never())
+      .registerLockedKeyEventHandler(notNull())
+    plugin.onDetachedFromEngine(engine)
   }
 }

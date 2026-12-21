@@ -1,10 +1,10 @@
 name: macOS virtual display
 on:
   pull_request:
-    paths: ['macos/**', 'test/macos/**', 'ios/**', 'test/ios/**', '.github/workflows/macos-virtual-display.yml']
+    paths: ['example/macos/**', 'macos/**', 'test/macos/**', 'ios/**', 'test/ios/**', '.github/workflows/macos-virtual-display.yml']
   push:
     branches: [main]
-    paths: ['macos/**', 'test/macos/**', 'ios/**', 'test/ios/**', '.github/workflows/macos-virtual-display.yml']
+    paths: ['example/macos/**', 'macos/**', 'test/macos/**', 'ios/**', 'test/ios/**', '.github/workflows/macos-virtual-display.yml']
 permissions:
   contents: read
 jobs:
@@ -50,3 +50,24 @@ jobs:
         run: |
           xcrun swiftc ios/Classes/IOSMouseCapture.swift test/ios/mouse_input_harness.swift -o "$RUNNER_TEMP/ios-mouse"
           "$RUNNER_TEMP/ios-mouse"
+
+  runner-tests:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.6'
+      - name: Prepare Flutter test host
+        working-directory: example
+        run: |
+          flutter precache --macos
+          flutter pub get
+          flutter build macos --debug --config-only --no-pub
+      - name: Run native input lifecycle tests
+        working-directory: example/macos
+        run: |
+          xcodebuild test -workspace Runner.xcworkspace -scheme Runner \
+            -configuration Debug -destination platform=macOS \
+            MACOSX_DEPLOYMENT_TARGET=13.0 CODE_SIGNING_ALLOWED=NO

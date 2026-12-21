@@ -684,6 +684,51 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(retained)
   }
 
+  func testCursorSubscriptionsReplyExactlyOnce() {
+    let plugin = HardwareSimulatorPlugin()
+    for method in ["hookCursorImage", "hookCursorPosition",
+                   "unhookCursorImage", "unhookCursorPosition"] {
+      var replies = 0
+      let args: [String: Any] = ["callbackID": 42, "hookAll": false]
+      plugin.handle(FlutterMethodCall(methodName: method, arguments: args)) {
+        XCTAssertNil($0, method)
+        replies += 1
+      }
+      XCTAssertEqual(replies, 1, method)
+    }
+  }
+
+  func testRepeatedCursorLockBalancesVisibilityAndMonitorOnExit() throws {
+    var changes: [Bool] = []
+    weak var released: CursorMonitor?
+    do {
+      let plugin = HardwareSimulatorPlugin()
+      let cursor = plugin.router.cursor
+      released = cursor
+      cursor.setSystemLockForTesting = { changes.append($0) }
+      func call(_ name: String) {
+        var replies = 0
+        plugin.handle(FlutterMethodCall(methodName: name, arguments: nil)) {
+          XCTAssertNil($0)
+          replies += 1
+        }
+        XCTAssertEqual(replies, 1)
+      }
+      call("lockCursor")
+      let first = try XCTUnwrap(cursor.localMonitorForTesting)
+      call("lockCursor")
+      XCTAssertTrue(first === cursor.localMonitorForTesting)
+      XCTAssertEqual(changes, [true])
+      call("unlockCursor")
+      call("unlockCursor")
+      XCTAssertNil(cursor.localMonitorForTesting)
+      XCTAssertEqual(changes, [true, false])
+      call("lockCursor")
+    }
+    XCTAssertNil(released)
+    XCTAssertEqual(changes, [true, false, true, false])
+  }
+
   func testCursorUnsubscribeRepliesOnceEvenWhenAlreadyRemoved() {
     let plugin = HardwareSimulatorPlugin()
     for method in ["unhookCursorImage", "unhookCursorPosition"] {

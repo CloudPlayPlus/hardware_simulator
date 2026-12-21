@@ -160,9 +160,12 @@ if(include_${PROJECT_NAME}_tests)
   set(INSTALL_GTEST OFF CACHE BOOL "Disable installation of googletest" FORCE)
   FetchContent_MakeAvailable(googletest)
 
+  # Exercise the real method router without opening a desktop notification.
+  set(TEST_SOURCES ${PLUGIN_SOURCES})
+  list(REMOVE_ITEM TEST_SOURCES "bridge/notification_window.cc")
   add_executable(${TEST_RUNNER}
     "test/hardware_simulator_plugin_test.cpp"
-    ${PLUGIN_SOURCES}
+    ${TEST_SOURCES}
   )
   apply_standard_settings(${TEST_RUNNER})
   target_compile_options(${TEST_RUNNER} PRIVATE
