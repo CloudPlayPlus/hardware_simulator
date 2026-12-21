@@ -1,4 +1,4 @@
-#include "linux_text_input.h"
+#include "../input/linux_text_input.h"
 #include "hardware_simulator_plugin_private.h"
 #include <cassert>
 #include <string>

@@ -1,4 +1,4 @@
-#include "linux_edit_focus.h"
+#include "../capture/linux_edit_focus.h"
 #include <atspi/atspi-constants.h>
 #include <gio/gio.h>
 #include <sys/socket.h>

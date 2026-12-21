@@ -1,12 +1,17 @@
+#include <chrono>
 #include <cstdlib>
+#include <functional>
+#include <future>
 #include <iostream>
+#include <set>
 #include <vector>
 #include <inputtino/input.hpp>
-#include "linux_keyboard.h"
-#include "linux_mouse.h"
+#include "../input/linux_input_devices.h"
+#include "../input/linux_mouse.h"
 namespace {
 struct Event { unsigned type, code; int value; };
 std::vector<Event> events;
+thread_local std::function<void(unsigned)> before_release;
 int created = 0, creation_error = 0, write_error = 0, sync_error = 0;
 #define check(ok) do { \
   if (!(ok)) { \
@@ -36,9 +41,47 @@ extern "C" void __wrap_libevdev_uinput_destroy(libevdev_uinput*) {}
 extern "C" int __wrap_libevdev_uinput_write_event(const libevdev_uinput*, unsigned type, unsigned code, int value) {
   if (write_error) return write_error;
   if (type == EV_SYN && sync_error) return sync_error;
+  if (type == EV_KEY && value == 0 && before_release) before_release(code);
   events.push_back({type, code, value});
   return 0;
 }
+// Pause the old session at the virtual device boundary. A new drag must
+// wait for both halves of clear(), including the last keyboard release.
+void check_concurrent_clear(unsigned pause_at) {
+  using namespace std::chrono_literals;
+  auto& devices = LinuxInputDevices::shared();
+  devices.button(inputtino::Mouse::LEFT, true);
+  check(devices.key(0x41, true) == 0);
+  events.clear();
+  std::promise<void> paused, resume, attempting;
+  auto gate = resume.get_future();
+  auto clearing = std::async(std::launch::async, [&] {
+    before_release = [&](unsigned code) {
+      if (code != pause_at) return;
+      paused.set_value();
+      check(gate.wait_for(5s) == std::future_status::ready);
+    };
+    return devices.clear();
+  });
+  check(paused.get_future().wait_for(5s) == std::future_status::ready);
+  auto pressing = std::async(std::launch::async, [&] {
+    attempting.set_value();
+    LinuxInputDevices::shared().button(inputtino::Mouse::LEFT, true);
+  });
+  check(attempting.get_future().wait_for(5s) == std::future_status::ready);
+  check(pressing.wait_for(100ms) == std::future_status::timeout);
+  resume.set_value();
+  const auto result = clearing.get();
+  check(result.mouse_ok && result.keyboard_error == 0);
+  pressing.get();
+  check(devices.clear().mouse_ok);
+  std::vector<int> buttons;
+  for (const auto& event : events) {
+    if (event.type == EV_KEY && event.code == BTN_LEFT) buttons.push_back(event.value);
+  }
+  check(buttons == std::vector<int>({0, 1, 0}));
+}
+
 int main() {
   check(LinuxKeyboard::keycode(0x41) == KEY_A);
   check(LinuxKeyboard::keycode(0xA3) == KEY_RIGHTCTRL);
@@ -112,5 +155,39 @@ int main() {
   mouse.move(0, 0);
   mouse.vertical_scroll(60);
   check(sum(REL_WHEEL) == 2);
-  std::cout << "Linux keyboard and scroll regression checks passed\n";
+  auto& first = LinuxInputDevices::shared();
+  auto& second = LinuxInputDevices::shared();
+  events.clear();
+  creation_error = -EACCES;
+  check(!first.keyboard_available());
+  std::string error;
+  check(!first.ensure_mouse(error) && !error.empty());
+  check(first.clear().mouse_ok && events.empty());
+  creation_error = 0;
+  const int before = created;
+  check(first.keyboard_available() && second.keyboard_available());
+  check(first.key(0x41, true) == 0 && second.key(0x41, true) == 0);
+  check(created == before + 1 && events.size() == 2);
+  check(second.key(0xA3, true) == 0);
+  check(first.ensure_mouse(error) && second.ensure_mouse(error));
+  check(error.empty() && created == before + 3);
+  first.absolute({5, 6, 100, 100});
+  first.button(inputtino::Mouse::LEFT, true);
+  second.relative(2, -1);
+  second.button(inputtino::Mouse::RIGHT, true);
+  events.clear();
+  const auto result_clear = second.clear();
+  check(result_clear.mouse_ok && result_clear.keyboard_error == 0);
+  std::set<unsigned> released;
+  for (const auto& event : events) {
+    if (event.type != EV_KEY) continue;
+    check(event.value == 0 && released.insert(event.code).second);
+  }
+  check(released == std::set<unsigned>({BTN_LEFT, BTN_RIGHT, KEY_A, KEY_RIGHTCTRL}));
+  events.clear();
+  check(first.clear().keyboard_error == 0);
+  for (const auto& event : events) check(event.type == EV_SYN);
+  check_concurrent_clear(BTN_LEFT);
+  check_concurrent_clear(KEY_A);
+  std::cout << "Linux keyboard, mouse and shared cleanup checks passed\n";
 }

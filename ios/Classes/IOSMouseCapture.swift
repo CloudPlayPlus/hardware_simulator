@@ -56,4 +56,8 @@ struct IOSMouseCapture {
     static func scroll(x: Float, y: Float) -> (dx: Double, dy: Double) {
         (Double(x), -Double(y))
     }
+
+    static func padScroll(x: Float, y: Float) -> (dx: Double, dy: Double) {
+        (-Double(y), -Double(x))
+    }
 }

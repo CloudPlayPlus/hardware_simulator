@@ -1,4 +1,4 @@
-#include "../parsec-vdd.h"
+#include "../display/parsec-vdd.h"
 #include <stdexcept>
 #define CHECK(x) do { if (!(x)) throw std::runtime_error(#x); } while (0)
 int main() {

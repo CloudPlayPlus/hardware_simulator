@@ -10,10 +10,11 @@
 #include <variant>
 
 #include "hardware_simulator_plugin.h"
-#include "cursor_monitor.h"
-#include "trackpad_scroll_accumulator.h"
-#include "windows_editing_event_monitor.h"
-#include "windows_text_input_injector.h"
+#include "bridge/pending_replies.h"
+#include "../cursor/cursor_monitor.h"
+#include "../input/trackpad_scroll_accumulator.h"
+#include "../capture/windows_editing_event_monitor.h"
+#include "../input/windows_text_input_injector.h"
 
 uint32_t CursorBitmapHash(const uint32_t* pixels, int pixel_count,
     uint32_t width, uint32_t height, uint32_t hotx, uint32_t hoty,
@@ -27,6 +28,13 @@ void BindCursorSourceDevicePixelRatio(long long callback_id,
     float source_device_pixel_ratio);
 float CursorSourceDevicePixelRatioForCallback(long long callback_id);
 void UnbindCursorSourceDevicePixelRatio(long long callback_id);
+
+#include "bridge/notification_window.h"
+
+static std::vector<std::wstring> notifications;
+void NotificationWindow::Show(const std::wstring& message) {
+  notifications.push_back(message);
+}
 
 namespace hardware_simulator {
 namespace test {
@@ -99,6 +107,78 @@ TEST(HardwareSimulatorPlugin, DetachedEngineDropsEventsAndReleasesHooks) {
   EXPECT_EQ(CursorMonitor::Global_HOOK, nullptr);
   HardwareSimulatorPlugin::notifyDisplayCountChanged(2);
   EXPECT_EQ(messenger.sent, 0);
+}
+
+TEST(HardwareSimulatorPlugin, WorkerRepliesOnPlatformThreadAndDropsDetachedResults) {
+  const auto platform = GetCurrentThreadId();
+  int delivered = 0;
+  int checks = 0;
+  bool available = true;
+  PendingReplies replies([&] { ++checks; return available; });
+  auto submit = [&] {
+    replies.Run(std::make_unique<MethodResultFunctions<>>(
+        [&](const EncodableValue* result) {
+          EXPECT_EQ(GetCurrentThreadId(), platform);
+          EXPECT_TRUE(result && std::get<bool>(*result));
+          ++delivered;
+        }, nullptr, nullptr), [] { return true; });
+  };
+  auto pump = [&](int target) {
+    const auto deadline = GetTickCount64() + 3000;
+    while (checks < target && GetTickCount64() < deadline) {
+      MSG msg{};
+      if (PeekMessageW(&msg, nullptr, 0xC000, 0xFFFF, PM_REMOVE)) DispatchMessageW(&msg);
+      else Sleep(1);
+    }
+    EXPECT_EQ(checks, target);
+  };
+  submit();
+  EXPECT_EQ(delivered, 0);
+  pump(1);
+  EXPECT_EQ(delivered, 1);
+  submit();
+  available = false;
+  pump(2);
+  EXPECT_EQ(delivered, 1);
+}
+
+TEST(HardwareSimulatorPlugin, SameCallbackIdSurvivesEitherEngineExiting) {
+  for (bool first_leaves : {true, false}) {
+    RecordingMessenger first, second;
+    auto a = std::make_unique<HardwareSimulatorPlugin>(&first, [] { return true; });
+    auto b = std::make_unique<HardwareSimulatorPlugin>(&second, [] { return true; });
+    for (auto* plugin : {a.get(), b.get()}) {
+      EncodableMap args{{EncodableValue("callbackID"), EncodableValue(1)}};
+      plugin->HandleMethodCall(
+          MethodCall("addDisplayCountChangedCallback", std::make_unique<EncodableValue>(args)),
+          std::make_unique<MethodResultFunctions<>>(nullptr, nullptr, nullptr));
+    }
+    HardwareSimulatorPlugin::notifyDisplayCountChanged(2);
+    EXPECT_EQ(first.sent, 1);
+    EXPECT_EQ(second.sent, 1);
+    if (first_leaves) a.reset();
+    else b.reset();
+    HardwareSimulatorPlugin::notifyDisplayCountChanged(1);
+    EXPECT_EQ(first.sent, first_leaves ? 1 : 2);
+    EXPECT_EQ(second.sent, first_leaves ? 2 : 1);
+  }
+}
+
+TEST(HardwareSimulatorPlugin, ShowNotificationRepliesExactlyOnce) {
+  HardwareSimulatorPlugin plugin;
+  notifications.clear();
+  int replies = 0;
+  EncodableMap args{{EncodableValue("content"), EncodableValue("test message")}};
+  plugin.HandleMethodCall(
+      MethodCall("showNotification", std::make_unique<EncodableValue>(args)),
+      std::make_unique<MethodResultFunctions<>>(
+          [&](const EncodableValue* value) {
+            EXPECT_EQ(value, nullptr);
+            ++replies;
+          }, nullptr, nullptr));
+  EXPECT_EQ(replies, 1);
+  ASSERT_EQ(notifications.size(), 1u);
+  EXPECT_EQ(notifications.front(), L"test message");
 }
 
 TEST(HardwareSimulatorPlugin, GetPlatformVersion) {

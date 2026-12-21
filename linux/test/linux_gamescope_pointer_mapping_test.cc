@@ -1,4 +1,4 @@
-#include "linux_gamescope_pointer_mapping.h"
+#include "../display/linux_gamescope_pointer_mapping.h"
 
 #include <cassert>
 

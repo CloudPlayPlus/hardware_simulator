@@ -1,4 +1,4 @@
-#include "../cursor_position_snapshot.h"
+#include "../cursor/cursor_position_snapshot.h"
 
 #include <stdexcept>
 

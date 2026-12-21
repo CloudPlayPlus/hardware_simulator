@@ -46,6 +46,33 @@ void main() {
   MethodChannelHardwareSimulator platform = MethodChannelHardwareSimulator();
   const MethodChannel channel = MethodChannel('hardware_simulator');
 
+  test('KeyPress sends Windows key codes and awaits the native reply',
+      () async {
+    final calls = <MethodCall>[];
+    final reply = Completer<Object?>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return reply.future;
+    });
+
+    var completed = false;
+    final down = platform.performKeyEvent(0x5B, true).then((_) {
+      completed = true;
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+    reply.complete(null);
+    await down;
+    await platform.performKeyEvent(0x5B, false);
+
+    expect(calls.map((call) => call.method), ['KeyPress', 'KeyPress']);
+    expect(calls.map((call) => call.arguments), [
+      {'code': 0x5B, 'isDown': true},
+      {'code': 0x5B, 'isDown': false},
+    ]);
+  });
+
   test('absolute moves include diagnostics only while opted in', () async {
     final mouse = MethodChannelHardwareSimulator();
     final calls = <MethodCall>[];

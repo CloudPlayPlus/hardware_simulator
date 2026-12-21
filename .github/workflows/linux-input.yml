@@ -1,0 +1,45 @@
+name: Linux input and channel contracts
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['linux/**', 'third_party/inputtino', 'lib/**', 'test/**', 'example/linux/**', '.github/workflows/linux-input.yml']
+permissions:
+  contents: read
+jobs:
+  input:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.6'
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libevdev-dev \
+            libibus-1.0-dev ibus libatspi2.0-dev gnome-settings-daemon-common dbus-daemon \
+            libxi-dev libxrandr-dev libwayland-dev wayland-protocols libxtst-dev xvfb xauth
+      - run: flutter test
+      - run: flutter test --platform chrome test/web_capture_test.dart
+      - name: Build example and native suites
+        working-directory: example
+        run: |
+          flutter build linux --debug
+          build=build/linux/x64/debug
+          cmake -S linux -B "$build" -DHARDWARE_SIMULATOR_INPUT_TESTS=ON -DHARDWARE_SIMULATOR_POINTER_TESTS=ON
+          cmake --build "$build" --target hardware_simulator_test linux_input_test linux_input_state_test \
+            linux_gamescope_pointer_mapping_test linux_text_input_test linux_text_input_setup_test \
+            linux_pointer_capture_test linux_immersive_input_test linux_edit_focus_test linux_text_input_ibus_test
+      - name: Run isolated input suites
+        run: |
+          p=example/build/linux/x64/debug/plugins/hardware_simulator
+          ctest --test-dir "$p" --no-tests=error --output-on-failure
+          "$p/linux_text_input_test"
+          "$p/linux_text_input_setup_test"
+          GDK_BACKEND=x11 xvfb-run -a "$p/linux_pointer_capture_test"
+          GDK_BACKEND=x11 xvfb-run -a "$p/linux_immersive_input_test"
+          python3 linux/test/run_isolated_dbus_test.py -- "$p/linux_edit_focus_test"
+          bash linux/test/run_ibus_test.sh "$p/linux_text_input_ibus_test"

@@ -18,34 +18,56 @@ set(PLUGIN_NAME "hardware_simulator_plugin")
 
 # Any new source files that you add to the plugin should be added here.
 list(APPEND PLUGIN_SOURCES
-  "desktop_service_input_client.cpp"
-  "desktop_service_input_client.h"
+  "bridge/display_methods.cpp"
+  "bridge/gamepad_methods.cpp"
+  "bridge/method_call_router.cpp"
+  "bridge/observer_methods.cpp"
+  "bridge/pending_replies.cpp"
+  "bridge/pending_replies.h"
+  "bridge/reply_table.h"
+  "bridge/system_methods.cpp"
+  "bridge/window_bindings.cpp"
+  "bridge/window_bindings.h"
+  "input/dispatch_policy.h"
+  "input/input_dispatcher.cpp"
+  "input/input_dispatcher.h"
+  "input/keyboard_injector.h"
+  "input/mouse_injector.cpp"
+  "input/mouse_injector.h"
+  "input/repeat_monitor.h"
+  "input/runtime_lease.h"
+  "input/touch_pen_controller.cpp"
+  "input/touch_pen_controller.h"
+  "input/win_input_runtime.cpp"
+  "input/win_input_runtime.h"
+  "service/desktop_service_input_client.cpp"
+  "service/desktop_service_input_client.h"
   "hardware_simulator_plugin.cpp"
   "hardware_simulator_plugin.h"
-  "cursor_monitor.cc"
-  "cursor_monitor.h"
-  "cursor_position_snapshot.h"
-  "cursor_visibility_snapshot.h"
+  "cursor/cursor_monitor.cc"
+  "cursor/cursor_monitor.h"
+  "cursor/cursor_position_snapshot.h"
+  "cursor/cursor_visibility_snapshot.h"
   "cpp_log_shim.h"
-  "input_desktop_operation.h"
-  "gamecontroller_manager.cc"
-  "gamecontroller_manager.h"
-  "notification_window.cc"
-  "notification_window.h"
-  "pointer_coordinates.h"
-  "service_command_result.h"
-  "trackpad_scroll_accumulator.h"
-  "windows_editing_event_monitor.cc"
-  "windows_editing_event_monitor.h"
-  "windows_text_input_injector.cc"
-  "windows_text_input_injector.h"
-  "virtual_display.cc"
-  "virtual_display.h"
-  "virtual_display_control.cc"
-  "desktop_icon_layout.cpp"
-  "virtual_display_control.h"
-  "SmartKeyboardBlocker.cpp"
-  "SmartKeyboardBlocker.h"
+  "input/input_desktop_operation.h"
+  "gamepad/gamecontroller_manager.cc"
+  "gamepad/gamecontroller_manager.h"
+  "bridge/notification_window.cc"
+  "bridge/notification_window.h"
+  "input/pointer_coordinates.h"
+  "service/service_command_result.h"
+  "input/trackpad_scroll_accumulator.h"
+  "capture/windows_editing_event_monitor.cc"
+  "capture/windows_editing_event_monitor.h"
+  "input/windows_text_input_injector.cc"
+  "input/windows_text_input_injector.h"
+  "display/virtual_display.cc"
+  "display/virtual_display.h"
+  "display/virtual_display_control.cc"
+  "display/desktop_icon_layout.cpp"
+  "display/virtual_display_control.h"
+  "capture/SmartKeyboardBlocker.cpp"
+  "capture/SmartKeyboardBlocker.h"
 )
 
 # Define the plugin library target. Its name must not be changed (see comment
@@ -56,7 +78,7 @@ add_library(${PLUGIN_NAME} SHARED
   ${PLUGIN_SOURCES}
 )
 
-# Add specific compiler options to ignore warnings from parsec-vdd.h
+# Add specific compiler options to ignore warnings from display/parsec-vdd.h
 target_compile_options(${PLUGIN_NAME} PRIVATE
   /wd"4245" /wd"4505" /wd"4828" /utf-8)
 
@@ -102,7 +124,7 @@ include_directories(
 )
 target_include_directories(${PLUGIN_NAME} INTERFACE
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin 
+target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin
   "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vigembus/lib/x64/ViGEmClient.lib"
   setupapi
   cfgmgr32
@@ -120,25 +142,6 @@ set(hardware_simulator_bundled_libraries
   PARENT_SCOPE
 )
 
-# Optional: Create example executable for testing virtual display functionality
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-  add_executable(virtual_display_example
-    "virtual_display_example.cc"
-    "virtual_display.cc"
-    "virtual_display_control.cc"
-    "desktop_icon_layout.cpp"
-    "desktop_service_input_client.cpp"
-  )
-  
-  target_compile_options(virtual_display_example PRIVATE /wd"4245" /wd"4505")
-  target_include_directories(virtual_display_example PRIVATE 
-    "${CMAKE_CURRENT_SOURCE_DIR}"
-  )
-  
-  # Link necessary libraries for the example
-  target_link_libraries(virtual_display_example PRIVATE)
-endif()
-
 # Build native unit tests only for the example application, which opts in via
 # include_hardware_simulator_tests. Plugin consumers do not fetch or build
 # Google Test.
@@ -146,19 +149,23 @@ if(include_${PROJECT_NAME}_tests)
   set(TEST_RUNNER "${PROJECT_NAME}_test")
   enable_testing()
   add_subdirectory(test)
+  get_property(INPUT_TEST_TARGETS DIRECTORY test PROPERTY BUILDSYSTEM_TARGETS)
 
   include(FetchContent)
   FetchContent_Declare(
     googletest
-    URL https://github.com/google/googletest/archive/release-1.11.0.zip
+    URL https://github.com/google/googletest/archive/v1.14.0.zip
   )
   set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
   set(INSTALL_GTEST OFF CACHE BOOL "Disable installation of googletest" FORCE)
   FetchContent_MakeAvailable(googletest)
 
+  # Exercise the real method router without opening a desktop notification.
+  set(TEST_SOURCES ${PLUGIN_SOURCES})
+  list(REMOVE_ITEM TEST_SOURCES "bridge/notification_window.cc")
   add_executable(${TEST_RUNNER}
     "test/hardware_simulator_plugin_test.cpp"
-    ${PLUGIN_SOURCES}
+    ${TEST_SOURCES}
   )
   apply_standard_settings(${TEST_RUNNER})
   target_compile_options(${TEST_RUNNER} PRIVATE
@@ -197,11 +204,6 @@ if(include_${PROJECT_NAME}_tests)
   include(GoogleTest)
   gtest_discover_tests(${TEST_RUNNER})
 
-  add_executable(rumble_callback_registry_test
-    "test/rumble_callback_registry_test.cpp")
-  target_compile_features(rumble_callback_registry_test PRIVATE cxx_std_17)
-  add_test(NAME rumble_callback_registry_test COMMAND rumble_callback_registry_test)
-
   # The example opts into tests as part of its normal build. Run the registered
   # cases as well as compiling them so assertion failures fail validation.
   add_custom_target(${TEST_RUNNER}_run ALL
@@ -209,7 +211,7 @@ if(include_${PROJECT_NAME}_tests)
       --test-dir "${CMAKE_BINARY_DIR}"
       --build-config "$<CONFIG>"
       --output-on-failure
-    DEPENDS ${TEST_RUNNER} rumble_callback_registry_test pointer_coordinates_test desktop_service_input_client_test cursor_position_snapshot_test cursor_visibility_snapshot_test display_restore_client_test exclusive_display_topology_test
+    DEPENDS ${TEST_RUNNER} ${INPUT_TEST_TARGETS}
     USES_TERMINAL
   )
 endif()

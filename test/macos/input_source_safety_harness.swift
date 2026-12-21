@@ -7,21 +7,23 @@ import Foundation
   static func main() {
     precondition(Thread.isMainThread)
     _ = NSApplication.shared
-    let lease = NSTemporaryDirectory() + "cpp-safety-\(UUID().uuidString).lock"
-    HardwareSimulatorPlugin.macOSCapsLockRemapLeaseFilePathForTesting = lease
+    let child = CommandLine.arguments.dropFirst().first == "--simulate-exit"
+    let lease = child ? CommandLine.arguments[2] :
+      NSTemporaryDirectory() + "cpp-safety-\(UUID().uuidString).lock"
+    ViewerInputCapture.macOSCapsLockRemapLeaseFilePathForTesting = lease
     defer {
-      HardwareSimulatorPlugin.resetMacOSGlobeKeyProbeCapsLockRemapForTesting()
-      HardwareSimulatorPlugin.macOSCapsLockRemapLeaseFilePathForTesting = nil
+      ViewerInputCapture.resetMacOSGlobeKeyProbeCapsLockRemapForTesting()
+      ViewerInputCapture.macOSCapsLockRemapLeaseFilePathForTesting = nil
       try? FileManager.default.removeItem(atPath: lease)
     }
     let src = "HIDKeyboardModifierMappingSrc"
     let dst = "HIDKeyboardModifierMappingDst"
-    let caps = HardwareSimulatorPlugin.macOSCapsLockHidUsageForTesting
-    let f20 = HardwareSimulatorPlugin.macOSGlobeRemappedF20HidUsageForTesting
+    let caps = ViewerInputCapture.macOSCapsLockHidUsageForTesting
+    let f20 = ViewerInputCapture.macOSGlobeRemappedF20HidUsageForTesting
     var mapping: [[String: UInt64]] = []
     var writes = 0
     var writeAllowed = true
-    let owner = HardwareSimulatorPlugin()
+    let owner = ViewerInputCapture()
     owner.macOSUserKeyMappingReaderForTesting = { mapping }
     owner.macOSUserKeyMappingWriterForTesting = { value in
       writes += 1
@@ -30,11 +32,30 @@ import Foundation
       return true
     }
     owner.macOSFnUsageTypeReaderForTesting = { 1 }
+    if child {
+      precondition(owner.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+      precondition(mapping == [[src: caps, dst: f20]])
+      // Skip deinit and defer, leaving the journal but no live lock owner.
+      _exit(0)
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    process.arguments = ["--simulate-exit", lease]
+    try! process.run()
+    process.waitUntilExit()
+    precondition(process.terminationStatus == 0)
+    UserDefaults.standard.synchronize()
+    precondition(ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting)
+    mapping = [[src: caps, dst: f20]]
+    owner.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    precondition(mapping.isEmpty && writes == 1)
+    precondition(!ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting)
+
     precondition(owner.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     let afterArm = writes
     owner.checkInputSourceSafetyForTesting(eligible: true)
     precondition(writes == afterArm && mapping == [[src: caps, dst: f20]])
-    let other = HardwareSimulatorPlugin()
+    let other = ViewerInputCapture()
     other.macOSUserKeyMappingReaderForTesting = { mapping }
     other.macOSUserKeyMappingWriterForTesting = { _ in preconditionFailure("Other live owner overwritten") }
     other.checkInputSourceSafetyForTesting(eligible: false)
@@ -59,12 +80,12 @@ import Foundation
     let userMapping = mapping
     owner.checkInputSourceSafetyForTesting(eligible: false)
     precondition(mapping == userMapping) // 当前用户更新优先。
-    HardwareSimulatorPlugin.resetMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    ViewerInputCapture.resetMacOSGlobeKeyProbeCapsLockRemapForTesting()
     mapping = []
     precondition(owner.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     writeAllowed = false
     owner.checkInputSourceSafetyForTesting(eligible: false)
-    precondition(HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting)
+    precondition(ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting)
     precondition(!mapping.isEmpty)
     writeAllowed = true
     precondition(owner.stopMacOSGlobeKeyProbeForTesting())

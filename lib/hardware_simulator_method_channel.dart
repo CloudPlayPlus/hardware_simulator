@@ -1,4 +1,4 @@
-import 'dart:io' /* if (dart.library.js) 'dart:html'*/;
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +6,9 @@ import 'dart:async';
 
 import 'hardware_simulator_platform_interface.dart';
 import 'display_data.dart';
+import 'src/callback_dispatch.dart';
+
+part 'src/channel_events.dart';
 
 /// An implementation of [HardwareSimulatorPlatform] that uses method channels.
 class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
@@ -71,157 +74,8 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
     return _iPhoneMouseChanges.stream;
   }
 
-  void _handleLinuxPointerEvent(MethodCall call) {
-    final args = call.arguments;
-    if (args is! Map ||
-        !_linuxCaptureRequested ||
-        args['generation'] != _linuxCaptureGeneration) {
-      return;
-    }
-    if (call.method == 'onLinuxPointerCapture' && args['locked'] is bool) {
-      _linuxCaptureConfirmed = args['locked'] == true;
-      _pointerCaptureChanges.add(_linuxCaptureConfirmed);
-    } else if (call.method == 'onLinuxPointerMotion' &&
-        _linuxCaptureConfirmed &&
-        args['dx'] is num &&
-        args['dy'] is num) {
-      for (final callback
-          in List<CursorMovedCallback>.of(cursorMovedCallbacks)) {
-        callback(
-            (args['dx'] as num).toDouble(), (args['dy'] as num).toDouble());
-      }
-    }
-  }
-
   void init() {
-    methodChannel.setMethodCallHandler((call) async {
-      if (call.method == 'onLinuxPointerCapture' ||
-          call.method == 'onLinuxPointerMotion') {
-        _handleLinuxPointerEvent(call);
-      } else if (call.method == 'onIPhoneMouseChanged') {
-        if (call.arguments
-            case {'available': bool available, 'assistive': bool assistive}) {
-          _iPhoneMouseChanges.add(
-              (available: available, assistive: assistive, position: null));
-        }
-      } else if (call.method == 'onIPhoneMousePosition') {
-        if (call.arguments case {'x': num x, 'y': num y}) {
-          _iPhoneMouseChanges.add((
-            available: true,
-            assistive: true,
-            position: Offset(x.toDouble(), y.toDouble())
-          ));
-        }
-      } else if (call.method == 'onMacOSSystemShortcut') {
-        final arguments = call.arguments;
-        if (arguments is Map) {
-          _systemShortcutEvents.add(Map<String, dynamic>.from(arguments));
-        }
-      } else if (call.method == "onGamepadRumble") {
-        final args = call.arguments;
-        if (args is Map &&
-            args['id'] is int &&
-            args['token'] is int &&
-            args['low'] is int &&
-            args['high'] is int) {
-          _rumbleEvents.add(GamepadRumbleEvent(args['id'] as int,
-              args['token'] as int, args['low'] as int, args['high'] as int));
-        }
-      } else if (call.method == "onCursorMoved") {
-        for (var callback in cursorMovedCallbacks) {
-          callback(call.arguments['dx'], call.arguments['dy']);
-        }
-      } else if (call.method == "onCursorButton") {
-        for (var callback in cursorPressedCallbacks) {
-          callback(call.arguments['buttonId'], call.arguments['isDown']);
-        }
-      }
-      // used only when locked cursor and using keyboard for android.
-      else if (call.method == "onKeyboardButton") {
-        for (var callback in keyBoardPressedCallbacks) {
-          callback(call.arguments['buttonId'], call.arguments['isDown']);
-        }
-      } else if (call.method == "onCursorScroll") {
-        for (var callback in cursorWheelCallbacks) {
-          callback(call.arguments['dx'], call.arguments['dy']);
-        }
-      } else if (call.method == "onTrackpadScroll") {
-        final arguments = call.arguments;
-        if (arguments is Map) {
-          final event = TrackpadScrollEvent(
-            x: _asDouble(arguments['x']),
-            y: _asDouble(arguments['y']),
-            deltaX: _asDouble(arguments['dx']),
-            deltaY: _asDouble(arguments['dy']),
-            phase: _trackpadScrollPhase(arguments['phase']),
-            isMomentum: arguments['isMomentum'] == true,
-          );
-          for (final callback in List<TrackpadScrollCallback>.of(
-            trackpadScrollCallbacks,
-          )) {
-            callback(event);
-          }
-        }
-      } else if (call.method == "onMacOSGlobeKeyProbe") {
-        final arguments = call.arguments;
-        if (arguments is Map) {
-          for (final callback in List<MacOSGlobeKeyProbeCallback>.of(
-            macOSGlobeKeyProbeCallbacks,
-          )) {
-            callback();
-          }
-        }
-      } else if (call.method == "onMacOSGlobeKeyProbeStatus") {
-        final arguments = call.arguments;
-        if (arguments is Map) {
-          final armed = arguments['armed'] == true;
-          for (final callback in List<MacOSGlobeKeyProbeStatusCallback>.of(
-            macOSGlobeKeyProbeStatusCallbacks,
-          )) {
-            callback(armed);
-          }
-        }
-      } else if (call.method == "onTextInputDecision" ||
-          call.method == "onWindowsTextInputDecision") {
-        final arguments = call.arguments;
-        if (arguments is Map) {
-          final decision = TextInputDecision.fromMap(arguments);
-          for (final callback in List<TextInputDecisionCallback>.of(
-            textInputDecisionCallbacks,
-          )) {
-            callback(decision);
-          }
-        }
-      } else if (call.method == "onCursorImageMessage") {
-        int callbackID = call.arguments['callbackID'];
-        if (cursorImageCallbacks.containsKey(callbackID)) {
-          cursorImageCallbacks[callbackID]!(call.arguments['message'],
-              call.arguments['msg_info'], call.arguments['cursorImage']);
-        }
-      } else if (call.method == "onCursorPositionMessage") {
-        int callbackID = call.arguments['callbackID'];
-        if (cursorPositionCallbacks.containsKey(callbackID)) {
-          // Directly get double values from arguments
-          double xPercent = call.arguments['xPercent'];
-          double yPercent = call.arguments['yPercent'];
-
-          cursorPositionCallbacks[callbackID]!(call.arguments['message'],
-              call.arguments['screenId'], xPercent, yPercent);
-        }
-      } else if (call.method == "onKeyBlocked") {
-        int keyCode = call.arguments['keyCode'];
-        bool isDown = call.arguments['isDown'];
-        for (var callback in keyBlockedCallbacks) {
-          callback(keyCode, isDown);
-        }
-      } else if (call.method == "onDisplayCountChanged") {
-        int callbackID = call.arguments['callbackID'];
-        if (displayCountCallbacks.containsKey(callbackID)) {
-          displayCountCallbacks[callbackID]!(call.arguments['displayCount']);
-        }
-      }
-      return null;
-    });
+    methodChannel.setMethodCallHandler(_receive);
     isinitialized = true;
   }
 
@@ -623,78 +477,49 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
   final Map<int, CursorPositionUpdatedCallback> cursorPositionCallbacks = {};
   final Map<int, DisplayCountChangedCallback> displayCountCallbacks = {};
 
-  @override
-  void addCursorImageUpdated(
-      CursorImageUpdatedCallback callback, int callbackId, bool hookAll) {
-    if (kIsWeb || Platform.isIOS || Platform.isAndroid) {
-      return;
-    }
+  void _subscribe<T>(Map<int, T> listeners, int id, T callback, String method,
+      {bool? hookAll}) {
+    if (kIsWeb || Platform.isIOS || Platform.isAndroid) return;
     if (!isinitialized) init();
-    cursorImageCallbacks[callbackId] = callback;
-    methodChannel.invokeMethod('hookCursorImage', {
-      'callbackID': callbackId,
-      'hookAll': hookAll,
-    });
+    listeners[id] = callback;
+    methodChannel.invokeMethod(
+        method, {'callbackID': id, if (hookAll != null) 'hookAll': hookAll});
+  }
+
+  void _unsubscribe<T>(Map<int, T> listeners, int id, String method) {
+    listeners.remove(id);
+    methodChannel.invokeMethod(method, {'callbackID': id});
   }
 
   @override
-  void removeCursorImageUpdated(int callbackId) {
-    if (cursorImageCallbacks.containsKey(callbackId)) {
-      cursorImageCallbacks.remove(callbackId);
-    }
-    methodChannel.invokeMethod('unhookCursorImage', {
-      'callbackID': callbackId,
-    });
-  }
+  void addCursorImageUpdated(
+          CursorImageUpdatedCallback callback, int callbackId, bool hookAll) =>
+      _subscribe(cursorImageCallbacks, callbackId, callback, 'hookCursorImage',
+          hookAll: hookAll);
+
+  @override
+  void removeCursorImageUpdated(int callbackId) =>
+      _unsubscribe(cursorImageCallbacks, callbackId, 'unhookCursorImage');
 
   @override
   void addCursorPositionUpdated(
-      CursorPositionUpdatedCallback callback, int callbackId) {
-    if (kIsWeb || Platform.isIOS || Platform.isAndroid) {
-      return;
-    }
-    if (!isinitialized) init();
-    cursorPositionCallbacks[callbackId] = callback;
-    methodChannel.invokeMethod('hookCursorPosition', {
-      'callbackID': callbackId,
-    });
-  }
+          CursorPositionUpdatedCallback callback, int callbackId) =>
+      _subscribe(
+          cursorPositionCallbacks, callbackId, callback, 'hookCursorPosition');
 
   @override
-  void removeCursorPositionUpdated(int callbackId) {
-    if (cursorPositionCallbacks.containsKey(callbackId)) {
-      cursorPositionCallbacks.remove(callbackId);
-    }
-    methodChannel.invokeMethod('unhookCursorPosition', {
-      'callbackID': callbackId,
-    });
-  }
+  void removeCursorPositionUpdated(int callbackId) =>
+      _unsubscribe(cursorPositionCallbacks, callbackId, 'unhookCursorPosition');
 
   @override
   void addDisplayCountChangedCallback(
-      DisplayCountChangedCallback callback, int callbackId) {
-    if (kIsWeb || Platform.isIOS || Platform.isAndroid) {
-      return;
-    }
-    if (!isinitialized) init();
-    if (displayCountCallbacks.containsKey(callbackId)) {
-      displayCountCallbacks.remove(callbackId);
-    }
-    displayCountCallbacks[callbackId] = callback;
-    methodChannel.invokeMethod('addDisplayCountChangedCallback', {
-      'callbackID': callbackId,
-    });
-  }
+          DisplayCountChangedCallback callback, int callbackId) =>
+      _subscribe(displayCountCallbacks, callbackId, callback,
+          'addDisplayCountChangedCallback');
 
   @override
-  void removeDisplayCountChangedCallback(int callbackId) {
-    if (displayCountCallbacks.containsKey(callbackId)) {
-      displayCountCallbacks.remove(callbackId);
-    }
-    methodChannel.invokeMethod('removeDisplayCountChangedCallback', {
-      'callbackID': callbackId,
-    });
-  }
+  void removeDisplayCountChangedCallback(int callbackId) => _unsubscribe(
+      displayCountCallbacks, callbackId, 'removeDisplayCountChangedCallback');
 
   @override
   Future<void> performKeyEvent(int keyCode, bool isDown) async {
@@ -745,27 +570,29 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
     await methodChannel.invokeMethod('performTextInput', {'text': text});
   }
 
+  Map<String, Object> _point(double x, double y, int screenId,
+          {bool trace = false}) =>
+      {
+        if (trace) 'traceMapping': true,
+        'x': x,
+        'y': y,
+        'screenId': screenId,
+      };
+
   // Relative mouse movement.
   @override
   Future<void> performMouseMoveRelative(
       double deltax, double deltay, int screenId) async {
-    await methodChannel.invokeMethod('mouseMoveR', {
-      'x': deltax,
-      'y': deltay,
-      'screenId': screenId,
-    });
+    await methodChannel.invokeMethod(
+        'mouseMoveR', _point(deltax, deltay, screenId));
   }
 
   // Absolute mouse movement. x, y is the percentage of the screen ranged from 0 - 1.
   @override
   Future<void> performMouseMoveAbsl(
       double percentx, double percenty, int screenId) async {
-    await methodChannel.invokeMethod('mouseMoveA', {
-      if (windowsMappingDiagnostics) 'traceMapping': true,
-      'x': percentx,
-      'y': percenty,
-      'screenId': screenId,
-    });
+    await methodChannel.invokeMethod('mouseMoveA',
+        _point(percentx, percenty, screenId, trace: windowsMappingDiagnostics));
   }
 
   @override
@@ -815,22 +642,6 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
     } on MissingPluginException {
       await performMouseScroll(dx, dy);
     }
-  }
-
-  static double _asDouble(Object? value) {
-    return value is num ? value.toDouble() : 0;
-  }
-
-  static TrackpadScrollPhase _trackpadScrollPhase(Object? value) {
-    return switch (value) {
-      'mayBegin' => TrackpadScrollPhase.mayBegin,
-      'began' => TrackpadScrollPhase.began,
-      'changed' => TrackpadScrollPhase.changed,
-      'stationary' => TrackpadScrollPhase.stationary,
-      'ended' => TrackpadScrollPhase.ended,
-      'cancelled' => TrackpadScrollPhase.cancelled,
-      _ => TrackpadScrollPhase.none,
-    };
   }
 
   /// 仅 macOS 27+：为会话准备绑定指定 CGDirectDisplayID 的虚拟触屏。
@@ -946,8 +757,9 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
 
   @override
   Future<int> createGameController() async {
-    if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS)
+    if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {
       return -1;
+    }
     final gamepadId =
         await methodChannel.invokeMethod<int>('createGameController');
     return gamepadId!;
@@ -1025,13 +837,11 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
     final result = await methodChannel.invokeMethod('getDisplayList');
     if (result == null) return [];
 
-    final List<dynamic> dynamicList = List<dynamic>.from(result);
-    final List<Map<String, dynamic>> mapList = dynamicList.map((item) {
-      return Map<String, dynamic>.from(item as Map);
-    }).toList();
-
-    return mapList.map((map) => DisplayData.fromMap(map)).toList();
+    return _displayMaps(result).map(DisplayData.fromMap).toList();
   }
+
+  List<Map<String, dynamic>> _displayMaps(Iterable<dynamic> values) =>
+      values.map((item) => Map<String, dynamic>.from(item as Map)).toList();
 
   @override
   Future<bool> changeDisplaySettings(
@@ -1057,16 +867,14 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
       'displayUid': displayUid,
     });
 
-    return List<Map<String, dynamic>>.from(
-        result.map((item) => Map<String, dynamic>.from(item)));
+    return _displayMaps(result);
   }
 
   @override
   Future<List<Map<String, dynamic>>> getCustomDisplayConfigs() async {
     final result = await methodChannel.invokeMethod('getCustomDisplayConfigs');
 
-    return List<Map<String, dynamic>>.from(
-        result.map((item) => Map<String, dynamic>.from(item)));
+    return _displayMaps(result);
   }
 
   @override

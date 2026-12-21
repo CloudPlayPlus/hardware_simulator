@@ -1,4 +1,4 @@
-#include "../desktop_icon_layout.cpp"
+#include "../display/desktop_icon_layout.cpp"
 #include <iostream>
 #include <stdexcept>
 

@@ -1,6 +1,5 @@
 import 'dart:ui' as ui show Image, decodeImageFromPixels, PixelFormat;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,7 +13,6 @@ import 'immersive_mode_example.dart';
 import 'windows_editing_events_example.dart';
 
 void main() {
-  //SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersive);
   runApp(const MyApp());
 }
 
@@ -57,17 +55,6 @@ class _SimulatorScreenState extends State<SimulatorScreen> {
       TextEditingController(text: '0');
 
   final HardwareSimulator hardwareSimulator = HardwareSimulator();
-
-  bool _handleKeyEvent(KeyEvent event) {
-    if (event is KeyDownEvent) {
-      print('Key Down: ${event.logicalKey}');
-    } else if (event is KeyUpEvent) {
-      print('Key Up: ${event.logicalKey}');
-    } else {
-      print('repeat ${event.logicalKey}');
-    }
-    return true;
-  }
 
   Future<int?> _resolveMouseDisplayId() async {
     try {
@@ -257,15 +244,12 @@ class _SimulatorScreenState extends State<SimulatorScreen> {
   @override
   void initState() {
     super.initState();
-    // 监听硬件键盘事件
-    //HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     _textFieldFocusNode = FocusNode();
     _registerTrackCursor(); // 注册trackCursor回调
   }
 
   @override
   void dispose() {
-    //HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _textFieldFocusNode?.dispose();
     _unregisterCursorChanged();
     _unregisterTrackCursor(); // 注销trackCursor回调
