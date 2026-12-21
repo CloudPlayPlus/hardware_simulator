@@ -1,6 +1,6 @@
 # hardware_simulator
 
-This plugin simulates mouse & keyboard input. See the [channel contract](docs/channel-contract.md) and [validation record](docs/refactor-validation.md).
+This plugin simulates mouse & keyboard input. See the [channel contract](docs/channel-contract.md) and [design document](docs/hardware_simulator-design.md).
 
 Current it supports to simulate: mouse & keyboard for Windows/macOS/Linux (Linux mouse and keyboard use uinput; monitor geometry still uses X11/XWayland). XBOX Game Controller for windows. See the example for details.
 
