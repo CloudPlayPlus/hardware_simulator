@@ -1,5 +1,7 @@
 # Linux 输入重构 L0–L5
 
+> 本文按阶段记录当时的实现与验证。目录迁移、最终集成结果和未验收项目见[跨平台复验记录](refactor-validation.md)。
+
 ## L0 基线
 
 独立工作树分支为 `refactor/hardware-simulator`，基线为 `8b829bd`。与主仓引用的 `c15682e1` 比较，原有 linux 和 lib 目录内容相同。初始化的 inputtino 为 `b887f6a`。改动前 Gamescope 坐标测试可在本机运行，原插件入口可交叉编译。当前环境是 macOS arm64，没有 /dev/uinput、DISPLAY、WAYLAND_DISPLAY 或 Linux 桌面，无法测量 Linux 权限或输入送达。

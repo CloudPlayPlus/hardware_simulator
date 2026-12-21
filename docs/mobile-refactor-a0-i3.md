@@ -1,5 +1,7 @@
 # 移动端输入重构 A0–A3 / I0–I3
 
+> 本文按阶段记录当时的实现与验证。目录迁移、最终集成结果和未验收项目见[跨平台复验记录](refactor-validation.md)。
+
 以下基线来自 8b829bd 和客户端 MainActivity 的源码。保留 hardware_simulator 通道、Dart API、参数和返回值。两端仅捕获控制端输入。
 
 ## Android

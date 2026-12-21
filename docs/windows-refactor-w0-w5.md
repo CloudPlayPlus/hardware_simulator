@@ -1,5 +1,7 @@
 # Windows 输入重构 W0–W5
 
+> 本文按阶段记录当时的实现与验证。目录迁移、最终集成结果和未验收项目见[跨平台复验记录](refactor-validation.md)。
+
 独立工作树基线为 8b829bd。与专项计划的 c15682e1 相比，windows 和 lib 没有差异。保留 C API 注册入口、hardware_simulator 通道和原有全部方法名。未修改 Dart、服务 IPC、驱动或主仓子模块指针。
 
 ## W0 基线和风险

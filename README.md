@@ -1,6 +1,6 @@
 # hardware_simulator
 
-This plugin simulates mouse & keyboard input. Currently it is not well documented. 
+This plugin simulates mouse & keyboard input. See the [channel contract](docs/channel-contract.md) and [validation record](docs/refactor-validation.md).
 
 Current it supports to simulate: mouse & keyboard for Windows/macOS/Linux (Linux mouse and keyboard use uinput; monitor geometry still uses X11/XWayland). XBOX Game Controller for windows. See the example for details.
 
@@ -46,8 +46,8 @@ CGDirectDisplayID，`owner` 为 Session ID。需要辅助功能与已获 Apple �
 纯报告/释放/26 系统门槛回归（不向系统注入触点）：
 
 ```bash
-xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/MacOSTouchContacts.swift \
-  macos/Classes/MacOSNativeTouch.swift test/macos/native_touch_harness.swift \
+xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/Touch/MacOSTouchContacts.swift \
+  macos/Classes/Touch/MacOSNativeTouch.swift test/macos/native_touch_harness.swift \
   -o /tmp/cloudplayplus-native-touch-test
 /tmp/cloudplayplus-native-touch-test
 flutter test test/macos_native_touch_channel_test.dart

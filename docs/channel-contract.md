@@ -8,6 +8,7 @@
 
 | 名称 | 平台 | 参数字段 | 返回 |
 |---|---|---|---|
+| `isLinuxPointerCaptureSupported` | L | | 原生 bool |
 | `isMouseConnected` | AI |  | bool? |
 | `lockCursor` | MWLAI | 仅 L 传 generation、relativeSender? | void |
 | `unlockCursor` | MWLAI | 仅 L 传 generation | void |
@@ -67,6 +68,7 @@
 
 | 名称 | 平台 | 参数字段 | 返回 |
 |---|---|---|---|
+| `checkVddStatus` | W | | 原生 bool |
 | `getMonitorCount` | MWL |  | int? |
 | `ensureConsoleForDisplay` | W |  | bool |
 | `recoverFailedParsecVdd` | W |  | bool |
@@ -116,13 +118,15 @@
 
 ## 原生回调
 
+移动、滚轮、鼠标按钮、键盘、拦截键按注册顺序投递。回调中移除监听从下一次事件生效。光标与显示订阅按 callbackID 独立查找，注销后的晚到消息忽略。兼容表示仅保留旧事件的接收路径。
+
 | 名称 | 平台 | 参数字段 | 返回 |
 |---|---|---|---|
 | `onLinuxPointerCapture` | L | generation, locked | 状态流 |
 | `onLinuxPointerMotion` | L | generation, dx, dy | 已确认的当前代移动 |
 | `onIPhoneMouseChanged` | I | available, assistive | 鼠标状态流 |
 | `onIPhoneMousePosition` | I | x, y | 逻辑点 Offset |
-| `onMacOSSystemShortcut` | M | 原始事件 Map | 快捷键流 |
+| `onMacOSSystemShortcut` | M | 事件 Map，心跳包含 owner、kind、challenge | 快捷键流 |
 | `onGamepadRumble` | MW | id, token, low, high | 按设备和令牌过滤 |
 | `onCursorMoved` | MWAI | dx, dy | 移动或滚轮 |
 | `onCursorScroll` | AI | dx, dy | 移动或滚轮 |
@@ -141,7 +145,8 @@
 ## 错误与不支持行为
 
 - 通道原生错误透传 PlatformException，部分非法参数返回 BAD_ARGS。M 未识别方法返回 nil，其余原生端未实现通常触发 MissingPluginException。不能把 nil 当作能力声明。M 的虚拟屏受发行条件限制，原生触摸要求 macOS 27 及可用设备。
-- L 的通用触摸、笔、光标订阅和显示数量订阅为空操作，设置主屏返回 false。非 L 传非零 relativeSender 抛 UnsupportedError。L 订阅震动直接返回。手柄移除结果非 1 抛 gamepad_remove_failed。
+- W 手柄订阅失败返回 rumble_unavailable，文本校验失败返回 INVALID_TEXT。L 显示、设备、捕获、文本不可用分别可能返回 DISPLAY_UNAVAILABLE、UINPUT_UNAVAILABLE、POINTER_CAPTURE_FAILED、TEXT_INPUT_UNAVAILABLE，不支持的操作可返回 UNSUPPORTED。
+- L 的 mouseMoveToWindowPosition、通用触摸、笔、光标订阅和显示数量订阅为空操作，设置主屏返回 false。非 L 传非零 relativeSender 抛 UnsupportedError。L 订阅震动直接返回。手柄移除结果非 1 抛 gamepad_remove_failed。
 - 缺失触控板注入方法时回退一次 mouseScroll。触控板或文本捕获不可用时启动返回 false、停止静默，文本先尝试旧 Windows 名称。Globe 启动和切换输入源缺失返回 false，停止缺失返回 true。
 - 非 W 服务注册返回 false，isRunningAsSystem 返回 true，服务状态通知、注销、系统通知和更新静态屏幕直接返回。A/I 显示数固定为 1，创建手柄返回 -1，桌面光标及显示监听注册被跳过。A/I 只负责控制端捕获。
 - Web 返回 userAgent 和单屏，使用 Pointer Lock、DOM 鼠标移动、按键与滚轮，左中右及侧键按 1–5 编号。其余沿用平台接口默认值，包括空事件流、权限空表、可选探测 false、Linux 文本准备 0。无注入、虚拟手柄和显示管理实现的方法通常抛 UnimplementedError。浏览器不经原生通道。
