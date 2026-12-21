@@ -303,6 +303,8 @@ class HardwareSimulator {
   // ignore: constant_identifier_names
   static const int CURSOR_POSITION_CHANGED = 6;
 
+  // 保留与其余光标消息一致的公开常量名。
+  // ignore: constant_identifier_names
   static const int CURSOR_TOUCH_SUPPRESSED = 8;
 
   // hook_all means we stream cursor image including standard system cursor.
