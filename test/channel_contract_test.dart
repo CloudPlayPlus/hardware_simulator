@@ -153,4 +153,59 @@ void main() {
             .having((e) => e.code, 'code', 'BAD_ARGS')));
     expect(calls.single.arguments, {'text': '中'});
   });
+
+  test('absent native capture returns defaults after legacy fallback',
+      () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      throw MissingPluginException();
+    });
+    expect(await plugin.startTextInputDecisionCapture(), isFalse);
+    await plugin.stopTextInputDecisionCapture();
+    expect(await plugin.startTrackpadScrollCapture(), isFalse);
+    await plugin.stopTrackpadScrollCapture();
+    expect(await plugin.startMacOSGlobeKeyProbe(), isFalse);
+    expect(await plugin.stopMacOSGlobeKeyProbe(), isTrue);
+    expect(calls.map((c) => c.method), [
+      'startTextInputDecisionCapture',
+      'startWindowsTextInputDecisionCapture',
+      'stopTextInputDecisionCapture',
+      'stopWindowsTextInputDecisionCapture',
+      'startTrackpadScrollCapture',
+      'stopTrackpadScrollCapture',
+      'startMacOSGlobeKeyProbe',
+      'stopMacOSGlobeKeyProbe'
+    ]);
+  });
+
+  test('iPhone connection and hover events stop after cancellation', () async {
+    final states = <(bool, bool, double?, double?)>[];
+    final subscription = plugin.iPhoneMouseChanges.listen((e) {
+      states.add((e.available, e.assistive, e.position?.dx, e.position?.dy));
+    });
+    await emit('onIPhoneMouseChanged', {'available': true, 'assistive': false});
+    await emit('onIPhoneMousePosition', {'x': 1, 'y': 2.5});
+    await emit(
+        'onIPhoneMouseChanged', {'available': false, 'assistive': false});
+    await subscription.cancel();
+    await emit('onIPhoneMousePosition', {'x': 9, 'y': 9});
+    expect(states, [
+      (true, false, null, null),
+      (true, true, 1.0, 2.5),
+      (false, false, null, null)
+    ]);
+  });
+
+  test('shortcut heartbeat preserves owner and challenge through ack',
+      () async {
+    final events = <Map<String, dynamic>>[];
+    final subscription = plugin.macOSSystemShortcutEvents.listen(events.add);
+    const heartbeat = {'owner': 'viewer', 'kind': 'heartbeat', 'challenge': 17};
+    await emit('onMacOSSystemShortcut', heartbeat);
+    expect(events.single, heartbeat);
+    await plugin.acknowledgeMacOSSystemShortcutCapture('viewer', 17);
+    expect(calls.single.method, 'acknowledgeMacOSSystemShortcutCapture');
+    expect(calls.single.arguments, {'owner': 'viewer', 'challenge': 17});
+    await subscription.cancel();
+  });
 }
