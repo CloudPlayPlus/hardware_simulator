@@ -28,5 +28,5 @@ public:
     // Position monitoring functions
     static void startPositionHook(CursorPositionCallback callback, long long callback_id);
     static void endPositionHook(long long callback_id);
-    
+
 };

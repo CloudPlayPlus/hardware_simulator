@@ -142,25 +142,6 @@ set(hardware_simulator_bundled_libraries
   PARENT_SCOPE
 )
 
-# Optional: Create example executable for testing virtual display functionality
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-  add_executable(virtual_display_example
-    "virtual_display_example.cc"
-    "display/virtual_display.cc"
-    "display/virtual_display_control.cc"
-    "display/desktop_icon_layout.cpp"
-    "service/desktop_service_input_client.cpp"
-  )
-
-  target_compile_options(virtual_display_example PRIVATE /wd"4245" /wd"4505")
-  target_include_directories(virtual_display_example PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}"
-  )
-
-  # Link necessary libraries for the example
-  target_link_libraries(virtual_display_example PRIVATE)
-endif()
-
 # Build native unit tests only for the example application, which opts in via
 # include_hardware_simulator_tests. Plugin consumers do not fetch or build
 # Google Test.
@@ -168,6 +149,7 @@ if(include_${PROJECT_NAME}_tests)
   set(TEST_RUNNER "${PROJECT_NAME}_test")
   enable_testing()
   add_subdirectory(test)
+  get_property(INPUT_TEST_TARGETS DIRECTORY test PROPERTY BUILDSYSTEM_TARGETS)
 
   include(FetchContent)
   FetchContent_Declare(
@@ -226,7 +208,7 @@ if(include_${PROJECT_NAME}_tests)
       --test-dir "${CMAKE_BINARY_DIR}"
       --build-config "$<CONFIG>"
       --output-on-failure
-    DEPENDS ${TEST_RUNNER} input_builder_test runtime_contract_test rumble_callback_registry_test pointer_coordinates_test desktop_service_input_client_test cursor_position_snapshot_test cursor_visibility_snapshot_test display_restore_client_test exclusive_display_topology_test
+    DEPENDS ${TEST_RUNNER} ${INPUT_TEST_TARGETS}
     USES_TERMINAL
   )
 endif()
