@@ -2,9 +2,9 @@
 #include "input_dispatcher.h"
 #include "keyboard_injector.h"
 #include "mouse_injector.h"
-#include "../cursor_monitor.h"
-#include "../desktop_service_input_client.h"
-#include "../virtual_display_control.h"
+#include "../cursor/cursor_monitor.h"
+#include "../service/desktop_service_input_client.h"
+#include "../display/virtual_display_control.h"
 
 namespace hardware_simulator {
 

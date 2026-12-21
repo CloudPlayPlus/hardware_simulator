@@ -1,7 +1,7 @@
 #include "input_dispatcher.h"
 #include "dispatch_policy.h"
 #include "../cpp_log_shim.h"
-#include "../desktop_service_input_client.h"
+#include "../service/desktop_service_input_client.h"
 
 namespace hardware_simulator {
 

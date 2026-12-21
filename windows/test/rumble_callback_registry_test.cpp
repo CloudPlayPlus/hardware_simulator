@@ -1,4 +1,4 @@
-#include "../rumble_callback_registry.h"
+#include "../gamepad/rumble_callback_registry.h"
 
 #include <future>
 #include <thread>

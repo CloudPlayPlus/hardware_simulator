@@ -1,9 +1,9 @@
 #include "virtual_display_control.h"
 #include "desktop_icon_layout.h"
-#include "include/hardware_simulator/desktop_icon_order.h"
-#include "desktop_service_input_client.h"
-#include "cpp_log_shim.h"
-#include "input_desktop_operation.h"
+#include "../include/hardware_simulator/desktop_icon_order.h"
+#include "../service/desktop_service_input_client.h"
+#include "../cpp_log_shim.h"
+#include "../input/input_desktop_operation.h"
 #include "display_handoff_ready.h"
 #if defined(CLOUDPLAYPLUS_SERVICE_CONSOLE_RECOVERY)
 #include "unattended_runtime.h"

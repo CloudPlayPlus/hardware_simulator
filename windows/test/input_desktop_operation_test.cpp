@@ -35,7 +35,7 @@ BOOL WINAPI TestClose(HDESK desktop) {
 #define OpenInputDesktop TestOpen
 #define SetThreadDesktop TestAttach
 #define CloseDesktop TestClose
-#include "../input_desktop_operation.h"
+#include "../input/input_desktop_operation.h"
 #undef OpenInputDesktop
 #undef SetThreadDesktop
 #undef CloseDesktop

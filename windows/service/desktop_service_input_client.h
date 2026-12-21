@@ -12,7 +12,7 @@
 #include <thread>
 #include <vector>
 
-#include "virtual_display.h"
+#include "../display/virtual_display.h"
 
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
 namespace desktop_svc { class InputDispatcher; }

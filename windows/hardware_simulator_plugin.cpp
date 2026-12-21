@@ -3,9 +3,9 @@
 #include "input/win_input_runtime.h"
 #include "input/input_dispatcher.h"
 #include "cpp_log_shim.h"
-#include "cursor_monitor.h"
-#include "gamecontroller_manager.h"
-#include "windows_editing_event_monitor.h"
+#include "cursor/cursor_monitor.h"
+#include "gamepad/gamecontroller_manager.h"
+#include "capture/windows_editing_event_monitor.h"
 #include <flutter/standard_method_codec.h>
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")

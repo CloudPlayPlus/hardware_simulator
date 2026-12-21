@@ -1,4 +1,4 @@
-#include "../pointer_coordinates.h"
+#include "../input/pointer_coordinates.h"
 
 #include <limits>
 #include <stdexcept>

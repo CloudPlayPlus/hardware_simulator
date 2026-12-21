@@ -3,7 +3,7 @@
 #include <cstring>
 #include <chrono>
 
-#include "cpp_log_shim.h"
+#include "../cpp_log_shim.h"
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
 #include "input_dispatcher.h"
 #endif

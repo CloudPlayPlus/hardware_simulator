@@ -1,8 +1,8 @@
 #include "../hardware_simulator_plugin.h"
 #include "../input/win_input_runtime.h"
 #include "../input/input_dispatcher.h"
-#include "../windows_editing_event_monitor.h"
-#include "../windows_text_input_injector.h"
+#include "../capture/windows_editing_event_monitor.h"
+#include "../input/windows_text_input_injector.h"
 
 namespace hardware_simulator {
 

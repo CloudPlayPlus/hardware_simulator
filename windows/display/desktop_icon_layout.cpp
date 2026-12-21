@@ -1,8 +1,8 @@
 #define STRICT_TYPED_ITEMIDS
 #include "desktop_icon_layout.h"
-#include "include/hardware_simulator/desktop_icon_order.h"
-#include "input_desktop_operation.h"
-#include "cpp_log_shim.h"
+#include "../include/hardware_simulator/desktop_icon_order.h"
+#include "../input/input_desktop_operation.h"
+#include "../cpp_log_shim.h"
 #include <shlobj.h>
 #include <shlguid.h>
 #include <exdisp.h>

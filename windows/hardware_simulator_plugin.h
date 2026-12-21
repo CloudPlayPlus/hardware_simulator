@@ -12,8 +12,8 @@
 #include <vector>
 #include <functional>
 #include <map>
-#include "SmartKeyboardBlocker.h"
-#include "pointer_coordinates.h"
+#include "capture/SmartKeyboardBlocker.h"
+#include "input/pointer_coordinates.h"
 
 #include "bridge/window_bindings.h"
 #include "input/mouse_injector.h"

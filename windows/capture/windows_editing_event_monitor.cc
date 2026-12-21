@@ -1,6 +1,6 @@
 #include "windows_editing_event_monitor.h"
 
-#include "cpp_log_shim.h"
+#include "../cpp_log_shim.h"
 
 #include <UIAutomation.h>
 

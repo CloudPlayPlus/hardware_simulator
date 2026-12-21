@@ -2,8 +2,8 @@
 #include "input_dispatcher.h"
 #include "dispatch_policy.h"
 #include "mouse_injector.h"
-#include "../desktop_service_input_client.h"
-#include "../cursor_monitor.h"
+#include "../service/desktop_service_input_client.h"
+#include "../cursor/cursor_monitor.h"
 #include <cmath>
 
 namespace hardware_simulator {

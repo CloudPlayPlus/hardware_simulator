@@ -1,4 +1,4 @@
-#include "../desktop_service_input_client.h"
+#include "../service/desktop_service_input_client.h"
 #include "input_dispatcher.h"
 #include "input_injector.h"
 #include <stdexcept>

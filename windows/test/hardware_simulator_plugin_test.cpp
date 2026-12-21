@@ -11,10 +11,10 @@
 
 #include "hardware_simulator_plugin.h"
 #include "bridge/pending_replies.h"
-#include "cursor_monitor.h"
-#include "trackpad_scroll_accumulator.h"
-#include "windows_editing_event_monitor.h"
-#include "windows_text_input_injector.h"
+#include "../cursor/cursor_monitor.h"
+#include "../input/trackpad_scroll_accumulator.h"
+#include "../capture/windows_editing_event_monitor.h"
+#include "../input/windows_text_input_injector.h"
 
 uint32_t CursorBitmapHash(const uint32_t* pixels, int pixel_count,
     uint32_t width, uint32_t height, uint32_t hotx, uint32_t hoty,

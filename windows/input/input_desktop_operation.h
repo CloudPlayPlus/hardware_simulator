@@ -4,7 +4,7 @@
 #include <functional>
 #include <thread>
 #include <vector>
-#include "cpp_log_shim.h"
+#include "../cpp_log_shim.h"
 
 inline bool IsSystemDisplayProcess() {
   HANDLE token = nullptr;

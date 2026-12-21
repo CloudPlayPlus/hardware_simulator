@@ -1,10 +1,10 @@
 #include "../input/keyboard_injector.h"
 #include "../input/mouse_injector.h"
 #include "../input/input_dispatcher.h"
-#include "../SmartKeyboardBlocker.h"
+#include "../capture/SmartKeyboardBlocker.h"
 #include "../input/touch_pen_controller.h"
-#include "../desktop_service_input_client.h"
-#include "../cursor_monitor.h"
+#include "../service/desktop_service_input_client.h"
+#include "../cursor/cursor_monitor.h"
 #include <cstdlib>
 
 #define CHECK(expr) do { if (!(expr)) std::abort(); } while (0)

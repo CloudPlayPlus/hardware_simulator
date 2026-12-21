@@ -1,5 +1,5 @@
 #include "../hardware_simulator_plugin.h"
-#include "../cursor_monitor.h"
+#include "../cursor/cursor_monitor.h"
 
 namespace hardware_simulator {
 

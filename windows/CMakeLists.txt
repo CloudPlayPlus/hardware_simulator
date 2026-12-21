@@ -40,34 +40,34 @@ list(APPEND PLUGIN_SOURCES
   "input/touch_pen_controller.h"
   "input/win_input_runtime.cpp"
   "input/win_input_runtime.h"
-  "desktop_service_input_client.cpp"
-  "desktop_service_input_client.h"
+  "service/desktop_service_input_client.cpp"
+  "service/desktop_service_input_client.h"
   "hardware_simulator_plugin.cpp"
   "hardware_simulator_plugin.h"
-  "cursor_monitor.cc"
-  "cursor_monitor.h"
-  "cursor_position_snapshot.h"
-  "cursor_visibility_snapshot.h"
+  "cursor/cursor_monitor.cc"
+  "cursor/cursor_monitor.h"
+  "cursor/cursor_position_snapshot.h"
+  "cursor/cursor_visibility_snapshot.h"
   "cpp_log_shim.h"
-  "input_desktop_operation.h"
-  "gamecontroller_manager.cc"
-  "gamecontroller_manager.h"
-  "notification_window.cc"
-  "notification_window.h"
-  "pointer_coordinates.h"
-  "service_command_result.h"
-  "trackpad_scroll_accumulator.h"
-  "windows_editing_event_monitor.cc"
-  "windows_editing_event_monitor.h"
-  "windows_text_input_injector.cc"
-  "windows_text_input_injector.h"
-  "virtual_display.cc"
-  "virtual_display.h"
-  "virtual_display_control.cc"
-  "desktop_icon_layout.cpp"
-  "virtual_display_control.h"
-  "SmartKeyboardBlocker.cpp"
-  "SmartKeyboardBlocker.h"
+  "input/input_desktop_operation.h"
+  "gamepad/gamecontroller_manager.cc"
+  "gamepad/gamecontroller_manager.h"
+  "bridge/notification_window.cc"
+  "bridge/notification_window.h"
+  "input/pointer_coordinates.h"
+  "service/service_command_result.h"
+  "input/trackpad_scroll_accumulator.h"
+  "capture/windows_editing_event_monitor.cc"
+  "capture/windows_editing_event_monitor.h"
+  "input/windows_text_input_injector.cc"
+  "input/windows_text_input_injector.h"
+  "display/virtual_display.cc"
+  "display/virtual_display.h"
+  "display/virtual_display_control.cc"
+  "display/desktop_icon_layout.cpp"
+  "display/virtual_display_control.h"
+  "capture/SmartKeyboardBlocker.cpp"
+  "capture/SmartKeyboardBlocker.h"
 )
 
 # Define the plugin library target. Its name must not be changed (see comment
@@ -78,7 +78,7 @@ add_library(${PLUGIN_NAME} SHARED
   ${PLUGIN_SOURCES}
 )
 
-# Add specific compiler options to ignore warnings from parsec-vdd.h
+# Add specific compiler options to ignore warnings from display/parsec-vdd.h
 target_compile_options(${PLUGIN_NAME} PRIVATE
   /wd"4245" /wd"4505" /wd"4828" /utf-8)
 
@@ -146,10 +146,10 @@ set(hardware_simulator_bundled_libraries
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
   add_executable(virtual_display_example
     "virtual_display_example.cc"
-    "virtual_display.cc"
-    "virtual_display_control.cc"
-    "desktop_icon_layout.cpp"
-    "desktop_service_input_client.cpp"
+    "display/virtual_display.cc"
+    "display/virtual_display_control.cc"
+    "display/desktop_icon_layout.cpp"
+    "service/desktop_service_input_client.cpp"
   )
 
   target_compile_options(virtual_display_example PRIVATE /wd"4245" /wd"4505")

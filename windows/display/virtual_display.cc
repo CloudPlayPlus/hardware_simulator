@@ -1,7 +1,7 @@
 #include "virtual_display.h"
 #include "parsec-vdd.h"
-#include "cpp_log_shim.h"
-#include "input_desktop_operation.h"
+#include "../cpp_log_shim.h"
+#include "../input/input_desktop_operation.h"
 #include <cstring>
 #include <cstdio>
 #include <iostream>

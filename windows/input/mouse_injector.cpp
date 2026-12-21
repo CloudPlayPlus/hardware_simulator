@@ -1,9 +1,9 @@
 #include "mouse_injector.h"
 #include "input_dispatcher.h"
-#include "../SmartKeyboardBlocker.h"
+#include "../capture/SmartKeyboardBlocker.h"
 #include "../cpp_log_shim.h"
-#include "../pointer_coordinates.h"
-#include "../trackpad_scroll_accumulator.h"
+#include "pointer_coordinates.h"
+#include "trackpad_scroll_accumulator.h"
 #include <algorithm>
 #include <cmath>
 #include <mutex>

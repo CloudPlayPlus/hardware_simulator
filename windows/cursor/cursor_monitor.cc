@@ -1,8 +1,8 @@
 #include "cursor_monitor.h"
 #include "cursor_position_snapshot.h"
 #include "cursor_visibility_snapshot.h"
-#include "cpp_log_shim.h"
-#include "hardware_simulator_plugin.h"
+#include "../cpp_log_shim.h"
+#include "../hardware_simulator_plugin.h"
 
 #include <windows.h>
 #include <algorithm>

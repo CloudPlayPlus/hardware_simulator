@@ -1,4 +1,4 @@
-#include "../cursor_visibility_snapshot.h"
+#include "../cursor/cursor_visibility_snapshot.h"
 
 #include <stdexcept>
 

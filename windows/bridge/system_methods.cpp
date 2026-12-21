@@ -1,7 +1,7 @@
 #include "../hardware_simulator_plugin.h"
-#include "../notification_window.h"
-#include "../desktop_service_input_client.h"
-#include "../service_command_result.h"
+#include "notification_window.h"
+#include "../service/desktop_service_input_client.h"
+#include "../service/service_command_result.h"
 #include <VersionHelpers.h>
 #include <sddl.h>
 #include <shellapi.h>

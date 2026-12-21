@@ -1,9 +1,9 @@
 #include "../hardware_simulator_plugin.h"
 #include "pending_replies.h"
-#include "../virtual_display_control.h"
-#include "../desktop_service_input_client.h"
+#include "../display/virtual_display_control.h"
+#include "../service/desktop_service_input_client.h"
 #include "../cpp_log_shim.h"
-#include "../service_command_result.h"
+#include "../service/service_command_result.h"
 #if defined(CLOUDPLAYPLUS_SERVICE_CONSOLE_RECOVERY)
 #include "unattended_runtime.h"
 #endif

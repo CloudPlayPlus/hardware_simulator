@@ -1,5 +1,5 @@
 #include "../hardware_simulator_plugin.h"
-#include "../gamecontroller_manager.h"
+#include "../gamepad/gamecontroller_manager.h"
 
 namespace hardware_simulator {
 

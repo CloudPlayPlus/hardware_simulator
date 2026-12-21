@@ -1,5 +1,5 @@
 #include "gamecontroller_manager.h"
-#include "cpp_log_shim.h"
+#include "../cpp_log_shim.h"
 #include "rumble_callback_registry.h"
 
 #include <sstream>

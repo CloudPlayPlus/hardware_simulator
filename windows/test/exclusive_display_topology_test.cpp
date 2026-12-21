@@ -1,6 +1,6 @@
 // 替换显示 API，执行真实独占/恢复逻辑，不改变测试机的显示配置。
-#include "../virtual_display_control.h"
-#include "../desktop_service_input_client.h"
+#include "../display/virtual_display_control.h"
+#include "../service/desktop_service_input_client.h"
 #include <algorithm>
 #include <cstdarg>
 #include <cstring>
@@ -215,7 +215,7 @@ DWORD TestUnplug(HANDLE, int uid) {
 #define QueryDisplayConfig TestQuery
 #define DisplayConfigGetDeviceInfo TestDeviceInfo
 #define SetDisplayConfig TestApply
-#include "../virtual_display_control.cc"
+#include "../display/virtual_display_control.cc"
 #undef DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
 #undef GetDisplayConfigBufferSizes
 #undef QueryDisplayConfig

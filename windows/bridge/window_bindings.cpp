@@ -1,6 +1,6 @@
 #include "../hardware_simulator_plugin.h"
 #include "../input/input_dispatcher.h"
-#include "../windows_editing_event_monitor.h"
+#include "../capture/windows_editing_event_monitor.h"
 #include <algorithm>
 #include <hidusage.h>
 #pragma warning(disable:4244)
