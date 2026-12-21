@@ -21,7 +21,7 @@ jobs:
             -F/System/Library/PrivateFrameworks -framework SkyLight \
             macos/VirtualDisplayHelper/CloudPlayPlusVirtualDisplayHelper.m \
             -o "$RUNNER_TEMP/cloudplayplus_vd_helper"
-          xcrun swiftc -frontend -parse macos/Classes/HardwareSimulatorPlugin.swift
+          xcrun swiftc -frontend -parse macos/Classes/*.swift
           xcrun swiftc macos/Classes/MacInputSession.swift test/macos/login_window_pointer_harness.swift -o "$RUNNER_TEMP/login-window-pointer"
           "$RUNNER_TEMP/login-window-pointer"
           xcrun swiftc macos/Classes/MacOSInputSourceChordRouter.swift test/macos/input_source_chord_harness.swift -o "$RUNNER_TEMP/input-source-chords"

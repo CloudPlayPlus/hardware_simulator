@@ -19,14 +19,14 @@ class RunnerTests: XCTestCase {
     super.setUp()
     capsLockRemapLeasePath = NSTemporaryDirectory()
       .appending("hardware-simulator-caps-lock-\(UUID().uuidString).lock")
-    HardwareSimulatorPlugin.macOSCapsLockRemapLeaseFilePathForTesting =
+    ViewerInputCapture.macOSCapsLockRemapLeaseFilePathForTesting =
       capsLockRemapLeasePath
-    HardwareSimulatorPlugin.resetMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    ViewerInputCapture.resetMacOSGlobeKeyProbeCapsLockRemapForTesting()
   }
 
   override func tearDown() {
-    HardwareSimulatorPlugin.resetMacOSGlobeKeyProbeCapsLockRemapForTesting()
-    HardwareSimulatorPlugin.macOSCapsLockRemapLeaseFilePathForTesting = nil
+    ViewerInputCapture.resetMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    ViewerInputCapture.macOSCapsLockRemapLeaseFilePathForTesting = nil
     if let capsLockRemapLeasePath {
       try? FileManager.default.removeItem(atPath: capsLockRemapLeasePath)
     }
@@ -35,8 +35,8 @@ class RunnerTests: XCTestCase {
 
   private func globeMapping() -> [String: UInt64] {
     [
-      sourceKey: HardwareSimulatorPlugin.macOSCapsLockHidUsageForTesting,
-      destinationKey: HardwareSimulatorPlugin.macOSGlobeRemappedF20HidUsageForTesting,
+      sourceKey: ViewerInputCapture.macOSCapsLockHidUsageForTesting,
+      destinationKey: ViewerInputCapture.macOSGlobeRemappedF20HidUsageForTesting,
     ]
   }
 
@@ -46,8 +46,8 @@ class RunnerTests: XCTestCase {
   ) -> (plugin: HardwareSimulatorPlugin, currentMapping: () -> KeyMapping) {
     let plugin = HardwareSimulatorPlugin()
     var currentMapping = mapping
-    plugin.macOSUserKeyMappingReaderForTesting = { currentMapping }
-    plugin.macOSUserKeyMappingWriterForTesting = { nextMapping in
+    plugin.router.capture.macOSUserKeyMappingReaderForTesting = { currentMapping }
+    plugin.router.capture.macOSUserKeyMappingWriterForTesting = { nextMapping in
       guard writesSucceed() else { return false }
       currentMapping = nextMapping
       return true
@@ -58,23 +58,23 @@ class RunnerTests: XCTestCase {
   func testCapsLockRemapHasOneLiveOwnerAcrossPluginInstances() {
     let original: KeyMapping = []
     let first = plugin(mapping: original)
-    XCTAssertTrue(first.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
-    XCTAssertTrue(first.plugin.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
+    XCTAssertTrue(first.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(first.plugin.router.capture.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
     XCTAssertEqual(first.currentMapping(), [globeMapping()])
 
     let second = plugin(mapping: first.currentMapping())
-    second.plugin.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    second.plugin.router.capture.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
     XCTAssertEqual(second.currentMapping(), [globeMapping()])
-    XCTAssertFalse(second.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertFalse(second.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
 
-    XCTAssertTrue(first.plugin.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(first.plugin.router.capture.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(first.currentMapping(), original)
-    first.plugin.abandonMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    first.plugin.router.capture.abandonMacOSGlobeKeyProbeCapsLockRemapForTesting()
 
     let third = plugin(mapping: original)
-    XCTAssertTrue(third.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(third.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(third.currentMapping(), [globeMapping()])
-    XCTAssertTrue(third.plugin.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(third.plugin.router.capture.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(third.currentMapping(), original)
   }
 
@@ -83,8 +83,8 @@ class RunnerTests: XCTestCase {
     let subject = plugin(mapping: original)
     var currentMapping = original
     var writeCount = 0
-    subject.plugin.macOSUserKeyMappingReaderForTesting = { currentMapping }
-    subject.plugin.macOSUserKeyMappingWriterForTesting = { nextMapping in
+    subject.plugin.router.capture.macOSUserKeyMappingReaderForTesting = { currentMapping }
+    subject.plugin.router.capture.macOSUserKeyMappingWriterForTesting = { nextMapping in
       writeCount += 1
       if writeCount == 1 {
         currentMapping = []
@@ -95,7 +95,7 @@ class RunnerTests: XCTestCase {
     }
 
     XCTAssertFalse(
-      subject.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting()
+      subject.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting()
     )
     XCTAssertEqual(writeCount, 2)
     XCTAssertEqual(currentMapping, original)
@@ -103,20 +103,20 @@ class RunnerTests: XCTestCase {
 
   func testNonInputSourceFnActionIsNotEligibleForCapture() {
     let subject = plugin(mapping: [])
-    subject.plugin.macOSFnUsageTypeReaderForTesting = { 2 }
+    subject.plugin.router.capture.macOSFnUsageTypeReaderForTesting = { 2 }
 
-    XCTAssertFalse(subject.plugin.macOSFnInputSourceSwitchEnabledForTesting())
+    XCTAssertFalse(subject.plugin.router.capture.macOSFnInputSourceSwitchEnabledForTesting())
   }
 
   func testCapsCaptureDoesNotConsumeAnUnrelatedUserF20Mapping() {
     let unrelatedF20Mapping: KeyMapping = [[
       sourceKey: 0x700000029, // Escape
-      destinationKey: HardwareSimulatorPlugin.macOSGlobeRemappedF20HidUsageForTesting,
+      destinationKey: ViewerInputCapture.macOSGlobeRemappedF20HidUsageForTesting,
     ]]
     let subject = plugin(mapping: unrelatedF20Mapping)
 
     XCTAssertFalse(
-      subject.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting()
+      subject.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting()
     )
     XCTAssertEqual(subject.currentMapping(), unrelatedF20Mapping)
   }
@@ -125,19 +125,19 @@ class RunnerTests: XCTestCase {
     let original: KeyMapping = []
     let crashedOwner = plugin(mapping: original)
     XCTAssertTrue(
-      crashedOwner.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting()
+      crashedOwner.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting()
     )
     XCTAssertEqual(crashedOwner.currentMapping(), [globeMapping()])
 
     let recovery = plugin(mapping: crashedOwner.currentMapping())
-    recovery.plugin.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    recovery.plugin.router.capture.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
     XCTAssertEqual(recovery.currentMapping(), [globeMapping()])
 
-    crashedOwner.plugin.abandonMacOSGlobeKeyProbeCapsLockRemapForTesting()
-    recovery.plugin.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    crashedOwner.plugin.router.capture.abandonMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    recovery.plugin.router.capture.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
     XCTAssertEqual(recovery.currentMapping(), original)
     XCTAssertFalse(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
   }
 
@@ -145,23 +145,23 @@ class RunnerTests: XCTestCase {
     let original: KeyMapping = []
     var writesSucceed = true
     let subject = plugin(mapping: original) { writesSucceed }
-    XCTAssertTrue(subject.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(subject.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(subject.currentMapping(), [globeMapping()])
 
     writesSucceed = false
-    XCTAssertFalse(subject.plugin.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertFalse(subject.plugin.router.capture.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(subject.currentMapping(), [globeMapping()])
     XCTAssertTrue(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
 
     writesSucceed = true
-    subject.plugin.abandonMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    subject.plugin.router.capture.abandonMacOSGlobeKeyProbeCapsLockRemapForTesting()
     let retry = plugin(mapping: subject.currentMapping())
-    retry.plugin.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    retry.plugin.router.capture.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
     XCTAssertEqual(retry.currentMapping(), original)
     XCTAssertFalse(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
   }
 
@@ -169,24 +169,24 @@ class RunnerTests: XCTestCase {
     let original: KeyMapping = []
     let subject = plugin(mapping: original)
     var systemMappingWrites = 0
-    subject.plugin.macOSUserKeyMappingWriterForTesting = { _ in
+    subject.plugin.router.capture.macOSUserKeyMappingWriterForTesting = { _ in
       systemMappingWrites += 1
       return true
     }
-    subject.plugin.macOSCapsLockRemapStateSynchronizerForTesting = { false }
+    subject.plugin.router.capture.macOSCapsLockRemapStateSynchronizerForTesting = { false }
 
-    XCTAssertFalse(subject.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertFalse(subject.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(systemMappingWrites, 0)
     XCTAssertEqual(subject.currentMapping(), original)
     XCTAssertFalse(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
   }
 
   func testEmptyLiveMappingDiscardsUnreadableLegacyRecoveryJournal() {
     let original: KeyMapping = []
     let owner = plugin(mapping: original)
-    XCTAssertTrue(owner.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(owner.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(owner.currentMapping(), [globeMapping()])
 
     // Reproduce the bad state left by the rejected Fn Top Case → F20 build:
@@ -195,19 +195,19 @@ class RunnerTests: XCTestCase {
     // permanent capture blocker.
     UserDefaults.standard.set(
       Data("legacy-unreadable".utf8),
-      forKey: "com.cloudplayplus.hardwareSimulator.macosCapsLockRemapState"
+      forKey: ViewerInputCapture.macOSCapsLockRemapStateKey
     )
     UserDefaults.standard.synchronize()
-    owner.plugin.abandonMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    owner.plugin.router.capture.abandonMacOSGlobeKeyProbeCapsLockRemapForTesting()
 
     let recovery = plugin(mapping: original)
-    recovery.plugin.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    recovery.plugin.router.capture.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
 
     XCTAssertEqual(recovery.currentMapping(), original)
     XCTAssertFalse(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
-    XCTAssertTrue(recovery.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(recovery.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(recovery.currentMapping(), [globeMapping()])
   }
 
@@ -219,15 +219,15 @@ class RunnerTests: XCTestCase {
     let subject = plugin(mapping: userMapping)
     UserDefaults.standard.set(
       Data("legacy-unreadable".utf8),
-      forKey: "com.cloudplayplus.hardwareSimulator.macosCapsLockRemapState"
+      forKey: ViewerInputCapture.macOSCapsLockRemapStateKey
     )
     UserDefaults.standard.synchronize()
 
-    subject.plugin.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
+    subject.plugin.router.capture.recoverMacOSGlobeKeyProbeCapsLockRemapForTesting()
 
     XCTAssertEqual(subject.currentMapping(), userMapping)
     XCTAssertTrue(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
   }
 
@@ -235,36 +235,36 @@ class RunnerTests: XCTestCase {
     let original: KeyMapping = []
     let subject = plugin(mapping: original)
     var journalWasPresentAtFirstSystemWrite = false
-    subject.plugin.macOSUserKeyMappingWriterForTesting = { _ in
+    subject.plugin.router.capture.macOSUserKeyMappingWriterForTesting = { _ in
       journalWasPresentAtFirstSystemWrite =
-        HardwareSimulatorPlugin.macOSCapsLockRemapStateDataForTesting != nil
+        ViewerInputCapture.macOSCapsLockRemapStateDataForTesting != nil
       return false
     }
 
-    XCTAssertFalse(subject.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertFalse(subject.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertTrue(journalWasPresentAtFirstSystemWrite)
   }
 
   func testCapsLockRemapKeepsJournalWhenTeardownReadbackDisagrees() {
     let original: KeyMapping = []
     let subject = plugin(mapping: original)
-    XCTAssertTrue(subject.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(subject.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(subject.currentMapping(), [globeMapping()])
 
     var returnStaleMappingOnNextRead = true
     let stableMapping = subject.currentMapping()
-    subject.plugin.macOSUserKeyMappingReaderForTesting = {
+    subject.plugin.router.capture.macOSUserKeyMappingReaderForTesting = {
       if returnStaleMappingOnNextRead {
         returnStaleMappingOnNextRead = false
         return stableMapping
       }
       return stableMapping
     }
-    subject.plugin.macOSUserKeyMappingWriterForTesting = { _ in true }
+    subject.plugin.router.capture.macOSUserKeyMappingWriterForTesting = { _ in true }
 
-    XCTAssertFalse(subject.plugin.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertFalse(subject.plugin.router.capture.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertTrue(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
   }
 
@@ -272,26 +272,26 @@ class RunnerTests: XCTestCase {
     let original: KeyMapping = []
     var writesSucceed = true
     let subject = plugin(mapping: original) { writesSucceed }
-    XCTAssertTrue(subject.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
-    XCTAssertTrue(subject.plugin.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
+    XCTAssertTrue(subject.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(subject.plugin.router.capture.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
     XCTAssertEqual(subject.currentMapping(), [globeMapping()])
 
     writesSucceed = false
-    XCTAssertFalse(subject.plugin.stopMacOSGlobeKeyProbeForTesting())
-    XCTAssertTrue(subject.plugin.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
+    XCTAssertFalse(subject.plugin.router.capture.stopMacOSGlobeKeyProbeForTesting())
+    XCTAssertTrue(subject.plugin.router.capture.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
     XCTAssertEqual(subject.currentMapping(), [globeMapping()])
     XCTAssertTrue(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
 
     // Restore work is independent of stream exit. Once IOHID is available it
     // can be completed without re-arming a remote capture path.
     writesSucceed = true
-    XCTAssertTrue(subject.plugin.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
-    XCTAssertFalse(subject.plugin.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
+    XCTAssertTrue(subject.plugin.router.capture.restoreMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertFalse(subject.plugin.router.capture.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
     XCTAssertEqual(subject.currentMapping(), original)
     XCTAssertFalse(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
   }
 
@@ -304,13 +304,13 @@ class RunnerTests: XCTestCase {
     do {
       let subject = HardwareSimulatorPlugin()
       releasedPlugin = subject
-      subject.macOSUserKeyMappingReaderForTesting = { currentMapping }
-      subject.macOSUserKeyMappingWriterForTesting = { nextMapping in
+      subject.router.capture.macOSUserKeyMappingReaderForTesting = { currentMapping }
+      subject.router.capture.macOSUserKeyMappingWriterForTesting = { nextMapping in
         guard writesSucceed else { return false }
         currentMapping = nextMapping
         return true
       }
-      XCTAssertTrue(subject.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+      XCTAssertTrue(subject.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
       XCTAssertEqual(currentMapping, [globeMapping()])
 
       // This is the exact failure mode from the macOS crash report: teardown
@@ -320,28 +320,35 @@ class RunnerTests: XCTestCase {
     }
 
     XCTAssertNil(releasedPlugin)
+    XCTAssertTrue(ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting)
+    // The example Runner also registers a live plugin. Prevent its window-focus
+    // observer from recovering our mock journal while this test pumps AppKit.
+    let lease = open(capsLockRemapLeasePath, O_RDWR)
+    guard lease >= 0 else { return XCTFail("Missing test lease") }
+    defer { _ = close(lease) }
+    XCTAssertEqual(flock(lease, LOCK_EX | LOCK_NB), 0)
     // Give a wrongly queued main-runloop callback a chance to fire. The fixed
     // teardown neither crashes nor schedules one, and leaves the journal for
     // crash/startup recovery rather than leaving a dangling object callback.
     RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     XCTAssertEqual(currentMapping, [globeMapping()])
     XCTAssertTrue(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
   }
 
   func testTerminationStopRestoresOwnedCapsLockMapping() {
     let original: KeyMapping = []
     let subject = plugin(mapping: original)
-    XCTAssertTrue(subject.plugin.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
+    XCTAssertTrue(subject.plugin.router.capture.enableMacOSGlobeKeyProbeCapsLockRemapForTesting())
     XCTAssertEqual(subject.currentMapping(), [globeMapping()])
 
-    subject.plugin.stopMacOSGlobeKeyProbeForTerminationForTesting()
+    subject.plugin.router.capture.stopMacOSGlobeKeyProbeForTerminationForTesting()
 
     XCTAssertEqual(subject.currentMapping(), original)
-    XCTAssertFalse(subject.plugin.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
+    XCTAssertFalse(subject.plugin.router.capture.ownsMacOSGlobeKeyProbeCapsLockRemapForTesting)
     XCTAssertFalse(
-      HardwareSimulatorPlugin.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
+      ViewerInputCapture.hasMacOSGlobeKeyProbeCapsLockRemapStateForTesting
     )
   }
 
@@ -396,41 +403,41 @@ class RunnerTests: XCTestCase {
       plugin.handle(FlutterMethodCall(methodName: name, arguments: args)) { _ in }
     }
     call("hookCursorPosition")
-    XCTAssertTrue(plugin.cursorPositionCallbacks.isEmpty)
-    XCTAssertNil(plugin.cursorPositionMonitor)
+    XCTAssertTrue(plugin.router.cursor.cursorPositionCallbacks.isEmpty)
+    XCTAssertNil(plugin.router.cursor.cursorPositionMonitor)
     call("hookCursorImage")
     defer { call("unhookCursorImage") }
-    XCTAssertTrue(plugin.cursorChangedCallbacks.contains(1))
-    XCTAssertNil(plugin.cursorVisibilityTimer)
-    XCTAssertNil(plugin.lastCursorVisible)
+    XCTAssertTrue(plugin.router.cursor.cursorChangedCallbacks.contains(1))
+    XCTAssertNil(plugin.router.cursor.cursorVisibilityTimer)
+    XCTAssertNil(plugin.router.cursor.lastCursorVisible)
   }
 #endif
 
   func testCursorMonitorIncludesButtonTransitions() {
     let plugin = HardwareSimulatorPlugin()
 
-    XCTAssertTrue(plugin.cursorMonitorMask.contains(.leftMouseDown))
-    XCTAssertTrue(plugin.cursorMonitorMask.contains(.leftMouseUp))
-    XCTAssertTrue(plugin.cursorMonitorMask.contains(.rightMouseDown))
-    XCTAssertTrue(plugin.cursorMonitorMask.contains(.rightMouseUp))
-    XCTAssertTrue(plugin.cursorMonitorMask.contains(.otherMouseDown))
-    XCTAssertTrue(plugin.cursorMonitorMask.contains(.otherMouseUp))
-    XCTAssertEqual(HardwareSimulatorPlugin.cursorTransitionProbeDelaysMs, [16, 50])
+    XCTAssertTrue(plugin.router.cursor.cursorMonitorMask.contains(.leftMouseDown))
+    XCTAssertTrue(plugin.router.cursor.cursorMonitorMask.contains(.leftMouseUp))
+    XCTAssertTrue(plugin.router.cursor.cursorMonitorMask.contains(.rightMouseDown))
+    XCTAssertTrue(plugin.router.cursor.cursorMonitorMask.contains(.rightMouseUp))
+    XCTAssertTrue(plugin.router.cursor.cursorMonitorMask.contains(.otherMouseDown))
+    XCTAssertTrue(plugin.router.cursor.cursorMonitorMask.contains(.otherMouseUp))
+    XCTAssertEqual(CursorMonitor.cursorTransitionProbeDelaysMs, [16, 50])
   }
 
   func testCursorTransitionProbesRemainForStoreAndInactiveSeedProducer() {
-    XCTAssertTrue(HardwareSimulatorPlugin.shouldScheduleCursorTransitionProbes(
+    XCTAssertTrue(CursorMonitor.shouldScheduleCursorTransitionProbes(
       isDmgDistribution: false,
       cursorSeedProducerActive: true
     ))
-    XCTAssertTrue(HardwareSimulatorPlugin.shouldScheduleCursorTransitionProbes(
+    XCTAssertTrue(CursorMonitor.shouldScheduleCursorTransitionProbes(
       isDmgDistribution: true,
       cursorSeedProducerActive: false
     ))
   }
 
   func testDmgActiveSeedProducerReplacesCursorTransitionProbes() {
-    XCTAssertFalse(HardwareSimulatorPlugin.shouldScheduleCursorTransitionProbes(
+    XCTAssertFalse(CursorMonitor.shouldScheduleCursorTransitionProbes(
       isDmgDistribution: true,
       cursorSeedProducerActive: true
     ))
@@ -439,15 +446,15 @@ class RunnerTests: XCTestCase {
   func testScreenCaptureSeedCallbackRefreshesOnlyWithTextureHooks() {
     let plugin = HardwareSimulatorPlugin()
     var refreshes = 0
-    plugin.cursorSeedRefreshHandlerForTesting = {
+    plugin.router.cursor.cursorSeedRefreshHandlerForTesting = {
       refreshes += 1
     }
 
-    plugin.handleScreenCaptureCursorSeedChanged()
+    plugin.router.cursor.handleScreenCaptureCursorSeedChanged()
     XCTAssertEqual(refreshes, 0)
 
-    plugin.cursorChangedCallbacks.insert(41)
-    plugin.handleScreenCaptureCursorSeedChanged()
+    plugin.router.cursor.cursorChangedCallbacks.insert(41)
+    plugin.router.cursor.handleScreenCaptureCursorSeedChanged()
     XCTAssertEqual(refreshes, 1)
   }
 
@@ -460,8 +467,8 @@ class RunnerTests: XCTestCase {
     let refreshed = expectation(description: "all plugin instances refresh")
     refreshed.expectedFulfillmentCount = 2
     for plugin in [first, second] {
-      plugin.cursorChangedCallbacks.insert(41)
-      plugin.cursorSeedRefreshHandlerForTesting = { refreshed.fulfill() }
+      plugin.router.cursor.cursorChangedCallbacks.insert(41)
+      plugin.router.cursor.cursorSeedRefreshHandlerForTesting = { refreshed.fulfill() }
       HardwareSimulatorPlugin.registerInstanceForTesting(plugin)
     }
 
@@ -469,12 +476,12 @@ class RunnerTests: XCTestCase {
     HardwareSimulatorPlugin.screenCaptureCursorSeedDidChange()
     wait(for: [refreshed], timeout: 1)
 
-    XCTAssertTrue(first.cursorSeedProducerActiveForTesting)
-    XCTAssertTrue(second.cursorSeedProducerActiveForTesting)
+    XCTAssertTrue(first.router.cursor.cursorSeedProducerActiveForTesting)
+    XCTAssertTrue(second.router.cursor.cursorSeedProducerActiveForTesting)
   }
 
   func testCursorHotSpotUsesBitmapRepresentationScale() {
-    let hotSpot = HardwareSimulatorPlugin.cursorHotSpotInPixels(
+    let hotSpot = CursorMonitor.cursorHotSpotInPixels(
       NSPoint(x: 7.5, y: 4),
       pixelWidth: 64,
       pixelHeight: 48,
@@ -486,7 +493,7 @@ class RunnerTests: XCTestCase {
   }
 
   func testCursorHotSpotClampsInvalidCoordinates() {
-    let hotSpot = HardwareSimulatorPlugin.cursorHotSpotInPixels(
+    let hotSpot = CursorMonitor.cursorHotSpotInPixels(
       NSPoint(x: -2, y: CGFloat.nan),
       pixelWidth: 64,
       pixelHeight: 64,
@@ -534,6 +541,221 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(flags)
   }
 
+  func testKeyPressCommandAAndRelease() {
+    let plugin = HardwareSimulatorPlugin()
+    var events: [(key: CGKeyCode, down: Bool, flags: CGEventFlags)] = []
+    plugin.router.keyboard.keyboardPostForTesting = { key, down, flags, repeating in
+      if !repeating { events.append((key, down, flags)) }
+    }
+    let replies = expectation(description: "KeyPress replies")
+    replies.expectedFulfillmentCount = 5
+    for (code, down) in [(0x5B, true), (0x41, true), (0x41, true), (0x41, false), (0x5B, false)] {
+      let call = FlutterMethodCall(methodName: "KeyPress", arguments: ["code": code, "isDown": down])
+      plugin.handle(call) { result in
+        XCTAssertNil(result)
+        replies.fulfill()
+      }
+    }
+    // Clear replies on main after the keyboard queue has drained.
+    let drained = expectation(description: "keyboard queue drained")
+    plugin.handle(FlutterMethodCall(methodName: "clearAllPressedEvents", arguments: nil)) { result in
+      XCTAssertNil(result)
+      XCTAssertEqual(events.map { $0.key }, [0x37, 0, 0, 0x37])
+      XCTAssertEqual(events.map { $0.down }, [true, true, false, false])
+      XCTAssertEqual(events.map { $0.flags }, [.maskCommand, .maskCommand, .maskCommand, []])
+      drained.fulfill()
+    }
+    waitForExpectations(timeout: 2)
+  }
+
+  func testRepeatCannotSurviveReleaseRepressOrClear() {
+    let plugin = HardwareSimulatorPlugin()
+    var events: [String] = []
+    var ticks: [() -> Void] = []
+    plugin.router.keyboard.keyboardPostForTesting = { _, down, _, repeating in
+      events.append(repeating ? "repeat" : (down ? "down" : "up"))
+    }
+    plugin.router.keyboard.captureRepeatForTesting = { ticks.append($0) }
+    func key(_ down: Bool) {
+      plugin.handle(FlutterMethodCall(methodName: "KeyPress",
+          arguments: ["code": 0x41, "isDown": down])) { XCTAssertNil($0) }
+    }
+    func clear() {
+      let done = expectation(description: "clear")
+      plugin.handle(FlutterMethodCall(methodName: "clearAllPressedEvents", arguments: nil)) {
+        XCTAssertNil($0)
+        done.fulfill()
+      }
+      waitForExpectations(timeout: 2)
+    }
+    key(true)
+    key(false)
+    key(true)
+    plugin.router.keyboard.drainForTesting()
+    guard ticks.count == 2 else { return XCTFail("Expected two timer generations") }
+    ticks[0]()
+    plugin.router.keyboard.drainForTesting()
+    XCTAssertEqual(events, ["down", "up", "down"])
+    ticks[1]()
+    clear()
+    ticks[1]()
+    clear()
+    XCTAssertEqual(events, ["down", "up", "down", "repeat", "up"])
+  }
+
+  func testDragClampingAndReleaseWithoutPosition() {
+    let plugin = HardwareSimulatorPlugin()
+    var point: CGPoint? = CGPoint(x: 4, y: 4)
+    plugin.router.mouse.locationForTesting = { point }
+    plugin.router.mouse.displayBounds = { _ in CGRect(x: 0, y: 0, width: 100, height: 100) }
+    var types: [CGEventType] = []
+    plugin.router.mouse.postForTesting = { type, location, _ in
+      types.append(type)
+      XCTAssertTrue((0..<100).contains(location.x))
+    }
+    func send(_ method: String, _ args: [String: Any]) {
+      plugin.handle(FlutterMethodCall(methodName: method, arguments: args)) { XCTAssertNil($0) }
+    }
+    send("mousePress", ["buttonId": 1, "isDown": true])
+    send("mouseMoveR", ["screenId": 7, "x": 200.0, "y": 1.0])
+    point = nil
+    send("mousePress", ["buttonId": 1, "isDown": false])
+    send("mouseMoveA", ["screenId": 7, "x": 0.5, "y": 0.5])
+    XCTAssertEqual(types, [.leftMouseDown, .leftMouseDragged, .mouseMoved])
+  }
+
+  func testTrackpadAndMomentumUseSeparatePhases() {
+    let plugin = HardwareSimulatorPlugin()
+    var events: [CGEvent] = []
+    plugin.router.scroll.postForTesting = { events.append($0) }
+    for momentum in [false, true] {
+      let args: [String: Any] = ["dx": 2.0, "dy": -3.0, "phase": "changed", "isMomentum": momentum]
+      plugin.handle(FlutterMethodCall(methodName: "trackpadScroll", arguments: args)) { XCTAssertNil($0) }
+    }
+    XCTAssertEqual(events.map { $0.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) }, [3, 3])
+    XCTAssertEqual(events.map { $0.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) }, [-2, -2])
+    XCTAssertEqual(events.map { $0.getIntegerValueField(.scrollWheelEventScrollPhase) },
+                   [Int64(CGScrollPhase.changed.rawValue), 0])
+    XCTAssertEqual(events.map { $0.getIntegerValueField(.scrollWheelEventMomentumPhase) },
+                   [0, Int64(CGMomentumScrollPhase.continuous.rawValue)])
+  }
+
+  func testDisplayRoutingPreservesDistributionBoundary() {
+    let plugin = HardwareSimulatorPlugin()
+#if CLOUDPLAYPLUS_DMG_DISTRIBUTION
+    HardwareSimulatorPlugin.registerInstanceForTesting(plugin)
+    defer { HardwareSimulatorPlugin.resetRegisteredInstancesForTesting() }
+    let update = HardwareSimulatorPlugin.streamDisplayUpdater()
+    XCTAssertNil(update(CGMainDisplayID(), .foldPixels(1920, 1080)))
+#else
+    var replies: [Int] = []
+    plugin.handle(FlutterMethodCall(methodName: "createDisplay", arguments: nil)) {
+      if let value = $0 as? Int { replies.append(value) }
+    }
+    XCTAssertEqual(replies, [-1])
+#endif
+  }
+
+  func testViewerStopLeavesHostKeyHeldUntilShutdown() {
+    var events: [Bool] = []
+    autoreleasepool {
+      let plugin = HardwareSimulatorPlugin()
+      plugin.router.keyboard.keyboardPostForTesting = { _, down, _, _ in events.append(down) }
+      let args: [String: Any] = ["code": 0x5B, "isDown": true]
+      plugin.handle(FlutterMethodCall(methodName: "KeyPress", arguments: args)) { XCTAssertNil($0) }
+      plugin.router.keyboard.drainForTesting()
+      plugin.handle(FlutterMethodCall(methodName: "stopMacOSGlobeKeyProbe", arguments: nil)) { _ in }
+      XCTAssertEqual(events, [true])
+    }
+    XCTAssertEqual(events, [true, false])
+  }
+
+  func testPendingReplyIsReleasedWithRouter() {
+    weak var retained: NSObject?
+    autoreleasepool {
+      let plugin = HardwareSimulatorPlugin()
+      let marker = NSObject()
+      retained = marker
+      plugin.handle(FlutterMethodCall(methodName: "clearAllPressedEvents", arguments: nil)) { [marker] _ in
+        XCTFail("Late reply after teardown: \(marker)")
+      }
+      plugin.router.keyboard.drainForTesting()
+    }
+    XCTAssertNil(retained)
+  }
+
+  func testCursorUnsubscribeRepliesOnceEvenWhenAlreadyRemoved() {
+    let plugin = HardwareSimulatorPlugin()
+    for method in ["unhookCursorImage", "unhookCursorPosition"] {
+      var replies = 0
+      plugin.handle(FlutterMethodCall(methodName: method, arguments: ["callbackID": 42])) {
+        XCTAssertNil($0)
+        replies += 1
+      }
+      XCTAssertEqual(replies, 1)
+    }
+  }
+
+  func testSkydiveHelpersDoNotInheritOrReleaseRemoteCommand() throws {
+    let plugin = HardwareSimulatorPlugin()
+    var remote: [CGEventFlags] = []
+    plugin.router.keyboard.keyboardPostForTesting = { _, _, flags, repeating in
+      if !repeating { remote.append(flags) }
+    }
+    func key(_ code: Int, _ down: Bool) {
+      let args: [String: Any] = ["code": code, "isDown": down]
+      plugin.handle(FlutterMethodCall(methodName: "KeyPress", arguments: args)) { XCTAssertNil($0) }
+      plugin.router.keyboard.drainForTesting()
+    }
+    key(0x5B, true)
+    let shift = try XCTUnwrap(HardwareSimulatorPlugin.macKeyCode(forWindowsKey: 0xA0))
+    XCTAssertEqual(HardwareSimulatorPlugin.keyboardFlagsForPressedKeyCodes([shift]), .maskShift)
+    XCTAssertFalse(HardwareSimulatorPlugin.performMacOSTextInput(""))
+    key(0x41, true)
+    XCTAssertTrue(HardwareSimulatorPlugin.keyboardFlagsForPressedKeyCodes([]).isEmpty)
+    key(0x41, false)
+    key(0x5B, false)
+    XCTAssertEqual(remote, [.maskCommand, .maskCommand, .maskCommand, []])
+  }
+
+  func testUnknownMethodAndInvalidTouchKeepTheirOriginalReplies() {
+    let plugin = HardwareSimulatorPlugin()
+    var replies = 0
+    plugin.handle(FlutterMethodCall(methodName: "keyPress", arguments: nil)) {
+      XCTAssertNil($0)
+      replies += 1
+    }
+    plugin.handle(FlutterMethodCall(methodName: "prepareMacOSNativeTouch", arguments: [:])) {
+      XCTAssertEqual($0 as? Bool, false)
+      replies += 1
+    }
+    XCTAssertEqual(replies, 2)
+  }
+
+  func testShutdownReleasesOnlyButtonsStillDragging() {
+    var types: [CGEventType] = []
+    autoreleasepool {
+      let plugin = HardwareSimulatorPlugin()
+      plugin.router.mouse.locationForTesting = { CGPoint(x: 4, y: 4) }
+      plugin.router.mouse.postForTesting = { type, _, _ in types.append(type) }
+      for (id, down) in [(1, true), (3, true), (1, false)] {
+        let args: [String: Any] = ["buttonId": id, "isDown": down]
+        plugin.handle(FlutterMethodCall(methodName: "mousePress", arguments: args)) { XCTAssertNil($0) }
+      }
+    }
+    XCTAssertEqual(types, [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp])
+  }
+
+  func testKeyPressRejectsMissingDirection() {
+    let call = FlutterMethodCall(methodName: "KeyPress", arguments: ["code": 0x41])
+    let reply = expectation(description: "invalid KeyPress")
+    HardwareSimulatorPlugin().handle(call) { result in
+      XCTAssertEqual((result as? FlutterError)?.code, "BAD_ARGS")
+      reply.fulfill()
+    }
+    waitForExpectations(timeout: 1)
+  }
+
   func testInjectedKeyboardFlagsUseRemoteModifierState() {
     let flags = HardwareSimulatorPlugin.keyboardFlagsForPressedKeyCodes(
       [0x36, 0x38, 0x3B]
@@ -568,13 +790,13 @@ class RunnerTests: XCTestCase {
 
   func testMacTextInputObserverOnlyUsesFocusedElementChanges() {
     XCTAssertEqual(
-      HardwareSimulatorPlugin.macTextInputNotificationNames,
+      MacTextInput.macTextInputNotificationNames,
       [kAXFocusedUIElementChangedNotification as String]
     )
   }
 
   func testMacTextInputClassifiesEditableAndSecureFields() {
-    let ordinary = HardwareSimulatorPlugin.macTextInputDecision(
+    let ordinary = MacTextInput.macTextInputDecision(
       for: MacOSTextInputTraits(
         role: kAXTextFieldRole as String,
         subrole: nil,
@@ -586,7 +808,7 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(ordinary.active)
     XCTAssertEqual(ordinary.secure, false)
 
-    let secure = HardwareSimulatorPlugin.macTextInputDecision(
+    let secure = MacTextInput.macTextInputDecision(
       for: MacOSTextInputTraits(
         role: kAXTextFieldRole as String,
         subrole: kAXSecureTextFieldSubrole as String,
@@ -600,7 +822,7 @@ class RunnerTests: XCTestCase {
   }
 
   func testMacTextInputRejectsDisabledReadOnlyAndNonTextElements() {
-    let disabled = HardwareSimulatorPlugin.macTextInputDecision(
+    let disabled = MacTextInput.macTextInputDecision(
       for: MacOSTextInputTraits(
         role: kAXTextAreaRole as String,
         subrole: nil,
@@ -612,7 +834,7 @@ class RunnerTests: XCTestCase {
     XCTAssertFalse(disabled.active)
     XCTAssertNil(disabled.secure)
 
-    let readOnly = HardwareSimulatorPlugin.macTextInputDecision(
+    let readOnly = MacTextInput.macTextInputDecision(
       for: MacOSTextInputTraits(
         role: kAXTextFieldRole as String,
         subrole: nil,
@@ -623,7 +845,7 @@ class RunnerTests: XCTestCase {
     )
     XCTAssertFalse(readOnly.active)
 
-    let button = HardwareSimulatorPlugin.macTextInputDecision(
+    let button = MacTextInput.macTextInputDecision(
       for: MacOSTextInputTraits(
         role: kAXButtonRole as String,
         subrole: nil,
@@ -637,14 +859,14 @@ class RunnerTests: XCTestCase {
 
   func testMacTextInputValidatesCommittedUnicodeAtomically() {
     XCTAssertEqual(
-      HardwareSimulatorPlugin.validatedMacOSTextInputCodeUnits("你好 👋"),
+      MacTextInput.validatedMacOSTextInputCodeUnits("你好 👋"),
       Array("你好 👋".utf16)
     )
-    XCTAssertNil(HardwareSimulatorPlugin.validatedMacOSTextInputCodeUnits(""))
-    XCTAssertNil(HardwareSimulatorPlugin.validatedMacOSTextInputCodeUnits("a\nb"))
-    XCTAssertNil(HardwareSimulatorPlugin.validatedMacOSTextInputCodeUnits("\u{7f}"))
+    XCTAssertNil(MacTextInput.validatedMacOSTextInputCodeUnits(""))
+    XCTAssertNil(MacTextInput.validatedMacOSTextInputCodeUnits("a\nb"))
+    XCTAssertNil(MacTextInput.validatedMacOSTextInputCodeUnits("\u{7f}"))
     XCTAssertNil(
-      HardwareSimulatorPlugin.validatedMacOSTextInputCodeUnits(
+      MacTextInput.validatedMacOSTextInputCodeUnits(
         String(repeating: "界", count: 1366)
       )
     )
@@ -668,7 +890,7 @@ class RunnerTests: XCTestCase {
     image.addRepresentation(bitmapRep)
     bitmapRep.size = NSSize(width: 64, height: 48)
 
-    let encoded = try XCTUnwrap(plugin.encodeCursorBitmap(
+    let encoded = try XCTUnwrap(plugin.router.cursor.encodeCursorBitmap(
       image: image,
       hotSpot: NSPoint(x: 7.5, y: 4),
       systemCursorId: 32513
@@ -688,7 +910,7 @@ class RunnerTests: XCTestCase {
       2.0
     )
 
-    let custom = try XCTUnwrap(plugin.encodeCursorBitmap(
+    let custom = try XCTUnwrap(plugin.router.cursor.encodeCursorBitmap(
       image: image,
       hotSpot: NSPoint(x: 7.5, y: 4),
       systemCursorId: 0
@@ -698,7 +920,7 @@ class RunnerTests: XCTestCase {
 
   func testCursorDevicePixelRatioFallsBackAndClamps() {
     XCTAssertEqual(
-      HardwareSimulatorPlugin.cursorDevicePixelRatio(
+      CursorMonitor.cursorDevicePixelRatio(
         pixelWidth: 64,
         pixelHeight: 48,
         pointSize: NSSize(width: 32, height: 24)
@@ -706,7 +928,7 @@ class RunnerTests: XCTestCase {
       2
     )
     XCTAssertEqual(
-      HardwareSimulatorPlugin.cursorDevicePixelRatio(
+      CursorMonitor.cursorDevicePixelRatio(
         pixelWidth: 64,
         pixelHeight: 48,
         pointSize: .zero
@@ -731,19 +953,19 @@ class RunnerTests: XCTestCase {
 
   func testCursorImageSignatureIncludesEncodedHotSpotAndSystemCursorId() throws {
     let image = try makeCursorImage(alphaValues: [255, 255, 255, 255])
-    let base = HardwareSimulatorPlugin.cursorImageSignature(
+    let base = CursorMonitor.cursorImageSignature(
       image: image,
       imageHash: "same-bitmap",
       hotSpot: .zero,
       systemCursorId: 32512
     )
-    let differentHotSpot = HardwareSimulatorPlugin.cursorImageSignature(
+    let differentHotSpot = CursorMonitor.cursorImageSignature(
       image: image,
       imageHash: "same-bitmap",
       hotSpot: NSPoint(x: 1, y: 0),
       systemCursorId: 32512
     )
-    let differentSystemCursor = HardwareSimulatorPlugin.cursorImageSignature(
+    let differentSystemCursor = CursorMonitor.cursorImageSignature(
       image: image,
       imageHash: "same-bitmap",
       hotSpot: .zero,
@@ -756,19 +978,19 @@ class RunnerTests: XCTestCase {
 
   func testCursorImageSignatureNormalizesEquivalentHotSpots() throws {
     let image = try makeCursorImage(alphaValues: [255, 255, 255, 255])
-    let signature = HardwareSimulatorPlugin.cursorImageSignature(
+    let signature = CursorMonitor.cursorImageSignature(
       image: image,
       imageHash: "same-bitmap",
       hotSpot: NSPoint(x: CGFloat.nan, y: CGFloat.infinity),
       systemCursorId: nil
     )
-    let normalized = HardwareSimulatorPlugin.cursorImageSignature(
+    let normalized = CursorMonitor.cursorImageSignature(
       image: image,
       imageHash: "same-bitmap",
       hotSpot: .zero,
       systemCursorId: nil
     )
-    let negative = HardwareSimulatorPlugin.cursorImageSignature(
+    let negative = CursorMonitor.cursorImageSignature(
       image: image,
       imageHash: "same-bitmap",
       hotSpot: NSPoint(x: -1, y: -2),
@@ -781,11 +1003,11 @@ class RunnerTests: XCTestCase {
   }
 
   func testCursorVisibilityEvidenceOnlyChangesWithBitmap() {
-    XCTAssertFalse(HardwareSimulatorPlugin.cursorBitmapChangedForVisibility(
+    XCTAssertFalse(CursorMonitor.cursorBitmapChangedForVisibility(
       previousImageHash: "same-bitmap",
       currentImageHash: "same-bitmap"
     ))
-    XCTAssertTrue(HardwareSimulatorPlugin.cursorBitmapChangedForVisibility(
+    XCTAssertTrue(CursorMonitor.cursorBitmapChangedForVisibility(
       previousImageHash: "old-bitmap",
       currentImageHash: "new-bitmap"
     ))
@@ -795,7 +1017,7 @@ class RunnerTests: XCTestCase {
     let image = try makeCursorImage(alphaValues: [0, 0, 0, 0])
 
     XCTAssertEqual(
-      HardwareSimulatorPlugin.cursorImageIsFullyTransparent(image),
+      CursorMonitor.cursorImageIsFullyTransparent(image),
       true
     )
   }
@@ -804,7 +1026,7 @@ class RunnerTests: XCTestCase {
     let image = try makeCursorImage(alphaValues: [0, 0, 1, 0])
 
     XCTAssertEqual(
-      HardwareSimulatorPlugin.cursorImageIsFullyTransparent(image),
+      CursorMonitor.cursorImageIsFullyTransparent(image),
       false
     )
   }
@@ -826,36 +1048,36 @@ class RunnerTests: XCTestCase {
     image.addRepresentation(bitmapRep)
 
     XCTAssertEqual(
-      HardwareSimulatorPlugin.cursorImageIsFullyTransparent(image),
+      CursorMonitor.cursorImageIsFullyTransparent(image),
       false
     )
   }
 
   func testCursorVisibilityCombinesWindowServerAndBitmapSignals() {
-    XCTAssertFalse(HardwareSimulatorPlugin.combinedCursorVisibility(
+    XCTAssertFalse(CursorMonitor.combinedCursorVisibility(
       windowServerVisible: false,
       cursorImageIsFullyTransparent: false
     ))
-    XCTAssertFalse(HardwareSimulatorPlugin.combinedCursorVisibility(
+    XCTAssertFalse(CursorMonitor.combinedCursorVisibility(
       windowServerVisible: false,
       cursorImageIsFullyTransparent: true
     ))
-    XCTAssertFalse(HardwareSimulatorPlugin.combinedCursorVisibility(
+    XCTAssertFalse(CursorMonitor.combinedCursorVisibility(
       windowServerVisible: true,
       cursorImageIsFullyTransparent: true
     ))
-    XCTAssertTrue(HardwareSimulatorPlugin.combinedCursorVisibility(
+    XCTAssertTrue(CursorMonitor.combinedCursorVisibility(
       windowServerVisible: true,
       cursorImageIsFullyTransparent: false
     ))
-    XCTAssertTrue(HardwareSimulatorPlugin.combinedCursorVisibility(
+    XCTAssertTrue(CursorMonitor.combinedCursorVisibility(
       windowServerVisible: true,
       cursorImageIsFullyTransparent: nil
     ))
   }
 
   func testCursorVisibilityKeepsNontransparentTextureEvidenceWhileGetterIsStale() {
-    let result = HardwareSimulatorPlugin.reconciledCursorVisibility(
+    let result = CursorMonitor.reconciledCursorVisibility(
       windowServerVisible: false,
       previousWindowServerVisible: false,
       cursorTextureProvesVisible: true,
@@ -867,7 +1089,7 @@ class RunnerTests: XCTestCase {
   }
 
   func testCursorVisibilityLetsTransparentTextureOverrideVisibleEvidence() {
-    let result = HardwareSimulatorPlugin.reconciledCursorVisibility(
+    let result = CursorMonitor.reconciledCursorVisibility(
       windowServerVisible: false,
       previousWindowServerVisible: false,
       cursorTextureProvesVisible: true,
@@ -879,7 +1101,7 @@ class RunnerTests: XCTestCase {
   }
 
   func testCursorVisibilityUsesNewWindowServerHiddenTransition() {
-    let textureUpdate = HardwareSimulatorPlugin.reconciledCursorVisibility(
+    let textureUpdate = CursorMonitor.reconciledCursorVisibility(
       windowServerVisible: false,
       previousWindowServerVisible: true,
       cursorTextureProvesVisible: true,
@@ -889,7 +1111,7 @@ class RunnerTests: XCTestCase {
     XCTAssertFalse(textureUpdate.visible)
     XCTAssertFalse(textureUpdate.cursorTextureProvesVisible)
 
-    let followingPoll = HardwareSimulatorPlugin.reconciledCursorVisibility(
+    let followingPoll = CursorMonitor.reconciledCursorVisibility(
       windowServerVisible: false,
       previousWindowServerVisible: false,
       cursorTextureProvesVisible: textureUpdate.cursorTextureProvesVisible,
@@ -901,7 +1123,7 @@ class RunnerTests: XCTestCase {
   }
 
   func testCursorVisibilityClearsTextureEvidenceWhenGetterRecovers() {
-    let result = HardwareSimulatorPlugin.reconciledCursorVisibility(
+    let result = CursorMonitor.reconciledCursorVisibility(
       windowServerVisible: true,
       previousWindowServerVisible: false,
       cursorTextureProvesVisible: true,
