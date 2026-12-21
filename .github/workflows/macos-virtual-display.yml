@@ -21,22 +21,22 @@ jobs:
             -F/System/Library/PrivateFrameworks -framework SkyLight \
             macos/VirtualDisplayHelper/CloudPlayPlusVirtualDisplayHelper.m \
             -o "$RUNNER_TEMP/cloudplayplus_vd_helper"
-          xcrun swiftc -frontend -parse macos/Classes/*.swift
-          xcrun swiftc macos/Classes/MacInputSession.swift test/macos/login_window_pointer_harness.swift -o "$RUNNER_TEMP/login-window-pointer"
+          xcrun swiftc -frontend -parse macos/Classes/*.swift macos/Classes/*/*.swift
+          xcrun swiftc macos/Classes/System/MacInputSession.swift test/macos/login_window_pointer_harness.swift -o "$RUNNER_TEMP/login-window-pointer"
           "$RUNNER_TEMP/login-window-pointer"
-          xcrun swiftc macos/Classes/MacOSInputSourceChordRouter.swift test/macos/input_source_chord_harness.swift -o "$RUNNER_TEMP/input-source-chords"
+          xcrun swiftc macos/Classes/Capture/MacOSInputSourceChordRouter.swift test/macos/input_source_chord_harness.swift -o "$RUNNER_TEMP/input-source-chords"
           "$RUNNER_TEMP/input-source-chords"
-          xcrun swiftc -typecheck macos/Classes/MacOSInputCaptureRegistry.swift
-          xcrun swiftc macos/Classes/MacOSSystemShortcutRouter.swift test/macos/system_shortcut_harness.swift -o "$RUNNER_TEMP/system-shortcuts"
+          xcrun swiftc -typecheck macos/Classes/Capture/MacOSInputCaptureRegistry.swift
+          xcrun swiftc macos/Classes/Capture/MacOSSystemShortcutRouter.swift test/macos/system_shortcut_harness.swift -o "$RUNNER_TEMP/system-shortcuts"
           "$RUNNER_TEMP/system-shortcuts"
-          xcrun swiftc -D DEBUG macos/Classes/MacOSInputCaptureRegistry.swift macos/Classes/MacOSSystemShortcutRouter.swift macos/Classes/MacOSSystemShortcutCapture.swift test/macos/system_shortcut_health_harness.swift -o "$RUNNER_TEMP/system-shortcut-health"
+          xcrun swiftc -D DEBUG macos/Classes/Capture/MacOSInputCaptureRegistry.swift macos/Classes/Capture/MacOSSystemShortcutRouter.swift macos/Classes/Capture/MacOSSystemShortcutCapture.swift test/macos/system_shortcut_health_harness.swift -o "$RUNNER_TEMP/system-shortcut-health"
           "$RUNNER_TEMP/system-shortcut-health"
-          xcrun swiftc -typecheck macos/Classes/MacOSInputCaptureRegistry.swift macos/Classes/MacOSSystemShortcutRouter.swift macos/Classes/MacOSSystemShortcutCapture.swift
-          xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/MacOSTouchContacts.swift macos/Classes/MacOSNativeTouch.swift test/macos/native_touch_harness.swift -o "$RUNNER_TEMP/native-touch-test"
+          xcrun swiftc -typecheck macos/Classes/Capture/MacOSInputCaptureRegistry.swift macos/Classes/Capture/MacOSSystemShortcutRouter.swift macos/Classes/Capture/MacOSSystemShortcutCapture.swift
+          xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/Touch/MacOSTouchContacts.swift macos/Classes/Touch/MacOSNativeTouch.swift test/macos/native_touch_harness.swift -o "$RUNNER_TEMP/native-touch-test"
           "$RUNNER_TEMP/native-touch-test"
-          xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/MacOSVirtualGamepad.swift test/macos/gamepad_harness.swift -o "$RUNNER_TEMP/gamepad-test"
+          xcrun swiftc -D CPP_LOG_AVAILABLE macos/Classes/Gamepad/MacOSVirtualGamepad.swift test/macos/gamepad_harness.swift -o "$RUNNER_TEMP/gamepad-test"
           "$RUNNER_TEMP/gamepad-test"
-          xcrun swiftc -D CLOUDPLAYPLUS_DMG_DISTRIBUTION macos/Classes/MacDisplayGuard.swift test/macos/virtual_display_guard_harness.swift -o "$RUNNER_TEMP/virtual-display-guard"
+          xcrun swiftc -D CLOUDPLAYPLUS_DMG_DISTRIBUTION macos/Classes/Display/MacDisplayGuard.swift test/macos/virtual_display_guard_harness.swift -o "$RUNNER_TEMP/virtual-display-guard"
           "$RUNNER_TEMP/virtual-display-guard"
           bash -n macos/VirtualDisplayHelper/test_mode_updates.sh
           xcrun clang -O2 -fobjc-arc -ObjC -mmacosx-version-min=14.0 \
