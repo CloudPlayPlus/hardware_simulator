@@ -1,10 +1,10 @@
 name: macOS virtual display
 on:
   pull_request:
-    paths: ['macos/**', 'test/macos/login_window_pointer_harness.swift', '.github/workflows/macos-virtual-display.yml']
+    paths: ['macos/**', 'test/macos/**', 'ios/**', 'test/ios/**', '.github/workflows/macos-virtual-display.yml']
   push:
     branches: [main]
-    paths: ['macos/**', 'test/macos/login_window_pointer_harness.swift', '.github/workflows/macos-virtual-display.yml']
+    paths: ['macos/**', 'test/macos/**', 'ios/**', 'test/ios/**', '.github/workflows/macos-virtual-display.yml']
 permissions:
   contents: read
 jobs:
@@ -46,3 +46,7 @@ jobs:
             macos/VirtualDisplayHelper/test_mode_selection.m \
             -o "$RUNNER_TEMP/test_mode_selection"
           "$RUNNER_TEMP/test_mode_selection"
+      - name: Check iOS mouse state
+        run: |
+          xcrun swiftc ios/Classes/IOSMouseCapture.swift test/ios/mouse_input_harness.swift -o "$RUNNER_TEMP/ios-mouse"
+          "$RUNNER_TEMP/ios-mouse"
