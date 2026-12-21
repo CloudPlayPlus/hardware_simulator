@@ -1,9 +1,21 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hardware_simulator/hardware_simulator.dart';
 import 'package:hardware_simulator/hardware_simulator_method_channel.dart';
 import 'package:hardware_simulator/hardware_simulator_platform_interface.dart';
+
+// Record the Dart subscription even on Linux, where native rumble is a no-op.
+class _RumblePlatform extends MethodChannelHardwareSimulator {
+  final tokens = <int>[];
+
+  @override
+  Future<void> subscribeGamepadRumble(int id, int token) {
+    tokens.add(token);
+    return super.subscribeGamepadRumble(id, token);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -49,15 +61,16 @@ void main() {
   test('late feedback cannot reach a replacement controller in the same slot',
       () async {
     final previousPlatform = HardwareSimulatorPlatform.instance;
-    HardwareSimulatorPlatform.instance = MethodChannelHardwareSimulator();
+    final platform = _RumblePlatform();
+    HardwareSimulatorPlatform.instance = platform;
     addTearDown(() => HardwareSimulatorPlatform.instance = previousPlatform);
     const channel = MethodChannel('hardware_simulator');
-    final tokens = <int>[];
+    final nativeTokens = <int>[];
     final actions = <Object?>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'subscribeGamepadRumble') {
-        tokens.add((call.arguments as Map)['token'] as int);
+        nativeTokens.add((call.arguments as Map)['token'] as int);
       }
       if (call.method == 'removeGameController') return 1;
       if (call.method == 'doControlAction') actions.add(call.arguments);
@@ -79,7 +92,9 @@ void main() {
     expect(actions, [
       {'id': 1, 'action': '0 0 0 0 0 0 0'}
     ]);
+    final tokens = platform.tokens;
     expect(tokens, hasLength(2));
+    expect(nativeTokens, Platform.isLinux ? isEmpty : equals(tokens));
     expect(tokens[0], isNot(tokens[1]));
     final events = <GamepadRumbleEvent>[];
     final subscription = replacement.rumbleEvents.listen(events.add);
