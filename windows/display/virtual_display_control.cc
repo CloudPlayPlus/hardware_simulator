@@ -575,7 +575,8 @@ bool VirtualDisplayControl::EnsureConsoleForDisplay() {
     return RunTscon(target);
 }
 
-bool VirtualDisplayControl::Initialize() {
+bool VirtualDisplayControl::Initialize(const char** failure) {
+    if (failure) *failure = nullptr;
     if (initialized_) {
         std::cout << "VirtualDisplayControl already initialized" << std::endl;
         return true;
@@ -585,26 +586,18 @@ bool VirtualDisplayControl::Initialize() {
 
     parsec_vdd::DeviceStatus status = parsec_vdd::QueryDeviceStatus(&parsec_vdd::VDD_CLASS_GUID, parsec_vdd::VDD_HARDWARE_ID);
     
-    //TODOXU:return value to check?
-    switch (status) {
-        case parsec_vdd::DEVICE_OK:
-            break;
-        case parsec_vdd::DEVICE_NOT_INSTALLED:
-            return false;
-        case parsec_vdd::DEVICE_DISABLED:
-            return false;
-        case parsec_vdd::DEVICE_RESTART_REQUIRED:
-            break;
-        default:
-            CPPLOG_WARN("VDD_RECOVERY", "Parsec initialization rejected device status=%d", status);
-            return false;
+    if (const auto reason = parsec_vdd::InitializationFailure(status)) {
+        if (failure) *failure = reason;
+        CPPLOG_WARN("VDD_RECOVERY", "Parsec initialization rejected device status=%d", status);
+        return false;
     }
-    
+
     if (vdd_handle_ == NULL || vdd_handle_ == INVALID_HANDLE_VALUE)
         vdd_handle_ = parsec_vdd::OpenDeviceHandle(&parsec_vdd::VDD_ADAPTER_GUID);
     
     if (vdd_handle_ == NULL || vdd_handle_ == INVALID_HANDLE_VALUE) {
-        std::cout << "Error: Failed to open Parsec VDD device handle" << std::endl;
+        if (failure) *failure = "virtual_display_driver_open_failed";
+        CPPLOG_WARN("VDD_RECOVERY", "Failed to open Parsec VDD device handle");
         return false;
     }
     
@@ -653,19 +646,29 @@ void VirtualDisplayControl::Shutdown() {
     displays_.clear();
 }
 
-int VirtualDisplayControl::AddDisplay(bool exclusive, VirtualDisplay::DisplayConfig requested) {
-    if (!initialized_ || vdd_handle_ == INVALID_HANDLE_VALUE) {
-        std::cout << "Error: VirtualDisplayControl not initialized" << std::endl;
+int VirtualDisplayControl::AddDisplay(bool exclusive, VirtualDisplay::DisplayConfig requested,
+                                      const char** failure) {
+    if (failure) *failure = nullptr;
+    const auto fail = [failure](const char* reason) {
+        if (failure) *failure = reason;
+        CPPLOG_WARN("VDD_MODE", "AddDisplay failed reason=%s", reason);
         return -1;
+    };
+    if (!initialized_ || vdd_handle_ == INVALID_HANDLE_VALUE) {
+        return fail("virtual_display_unavailable");
     }
 
-    if (exclusive && (has_backup_ || exclusive_created_uid >= 0 ||
-        !RunDisplayOperationOnInputDesktop([] {
+    if (exclusive && (has_backup_ || exclusive_created_uid >= 0)) {
+        return fail("virtual_display_busy");
+    }
+    if (exclusive && !RunDisplayOperationOnInputDesktop([] {
             if (!QueryLayout(QDC_ONLY_ACTIVE_PATHS, pre_insert_paths, pre_insert_modes, true) ||
                 (!pre_insert_paths.empty() && !RestorableSnapshot(pre_insert_paths, pre_insert_modes))) return false;
             pre_insert_names = TargetInterfaces(pre_insert_paths);
             return true;
-        }))) return -1;
+        })) {
+        return fail("virtual_display_backup_failed");
+    }
 
     desktop_icons::Snapshot icons;
     if (exclusive && desktop_icons::IsEnabled() && !pre_insert_paths.empty() && !IsSystemDisplayProcess()) {
@@ -706,8 +709,7 @@ int VirtualDisplayControl::AddDisplay(bool exclusive, VirtualDisplay::DisplayCon
         }
         return vdd_index;
     } else {
-        std::cout << "Error: Failed to add display to VDD" << std::endl;
-        return -1;
+        return fail("virtual_display_driver_add_failed");
     }
 }
 

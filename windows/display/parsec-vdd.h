@@ -72,6 +72,21 @@ static DeviceStatus ClassifyDeviceStatus(ULONG flags, ULONG problem)
     }
     return (flags & (DN_DRIVER_LOADED | DN_STARTED)) ? DEVICE_OK : DEVICE_UNKNOWN;
 }
+
+// 只将可确认的设备状态传给本次初始化调用，允许继续的状态保持不变。
+static const char* InitializationFailure(DeviceStatus status)
+{
+    switch (status) {
+    case DEVICE_OK:
+    case DEVICE_RESTART_REQUIRED: return NULL;
+    case DEVICE_NOT_INSTALLED: return "virtual_display_driver_missing";
+    case DEVICE_DISABLED:
+    case DEVICE_DISABLED_SERVICE: return "virtual_display_driver_disabled";
+    case DEVICE_DRIVER_ERROR: return "virtual_display_driver_error";
+    default: return "virtual_display_unavailable";
+    }
+}
+
 /**
 * Query the driver status.
 *
@@ -136,7 +151,8 @@ static DeviceStatus QueryDeviceStatus(const GUID *classGuid, const char *deviceI
 
                         if (CM_Get_DevNode_Status(&devStatus, &devProblemNum, devInfoData.DevInst, 0) != CR_SUCCESS)
                         {
-                            status = DEVICE_NOT_INSTALLED;
+                            // 已匹配硬件 ID，查询状态失败不能据此判定驱动缺失。
+                            status = DEVICE_INACCESSIBLE;
                             goto except;
                         }
 
@@ -151,8 +167,8 @@ static DeviceStatus QueryDeviceStatus(const GUID *classGuid, const char *deviceI
             ++deviceIndex;
         } while (!foundProp);
 
-        if (!foundProp && GetLastError() != 0)
-            status = DEVICE_NOT_INSTALLED;
+        if (!foundProp)
+            status = GetLastError() == ERROR_NO_MORE_ITEMS ? DEVICE_NOT_INSTALLED : DEVICE_INACCESSIBLE;
 
         SetupDiDestroyDeviceInfoList(devInfo);
     }
