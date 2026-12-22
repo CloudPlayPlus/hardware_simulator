@@ -299,20 +299,16 @@ final class VirtualDisplayManager {
       .appendingPathComponent(macHelperName)
   }
 
-  private func macVirtualDisplayAvailable() -> Bool {
-    guard #available(macOS 14.0, *) else {
-      return false
+  private func macVirtualDisplayFailure() -> String? {
+    guard #available(macOS 14.0, *),
+          loadMacSkyLight() != nil,
+          NSClassFromString("CGVirtualDisplay") != nil else {
+      return "virtual_display_unavailable"
     }
-    guard loadMacSkyLight() != nil else {
-      return false
+    guard let helper = macHelperURL(), FileManager.default.isExecutableFile(atPath: helper.path) else {
+      return "virtual_display_helper_failed"
     }
-    guard NSClassFromString("CGVirtualDisplay") != nil else {
-      return false
-    }
-    guard let helper = macHelperURL() else {
-      return false
-    }
-    return FileManager.default.isExecutableFile(atPath: helper.path)
+    return nil
   }
 
   private func macDefaultDisplayConfig() -> MacVirtualDisplayConfig {
@@ -543,16 +539,17 @@ final class VirtualDisplayManager {
     refreshRate: Int,
     configs: [MacVirtualDisplayConfig]? = nil,
     retainModes: Bool = false
-  ) -> Int {
-    guard macVirtualDisplayAvailable(), let helper = macHelperURL() else {
-      return -1
-    }
+  ) -> (id: Int, failure: String?) {
+    if let failure = macVirtualDisplayFailure() { return (-1, failure) }
+    guard let helper = macHelperURL() else { return (-1, "virtual_display_helper_failed") }
 
     guard !retainModes || !macVirtualDisplaySessions.values.contains(where: { $0.restricted }),
-          let serial = nextMacVirtualDisplaySerial() else { return -1 }
+          let serial = nextMacVirtualDisplaySerial() else {
+      return (-1, "virtual_display_busy")
+    }
     guard macCreationGuards[serial, default: MacDisplayBurstGuard()].admit() else {
       macDisplayLog("create cooldown serial=\(serial)")
-      return -1
+      return (-1, "virtual_display_cooldown")
     }
     let process = Process()
     let input = Pipe()
@@ -591,7 +588,7 @@ final class VirtualDisplayManager {
     do {
       try process.run()
     } catch {
-      return -1
+      return (-1, "virtual_display_helper_failed")
     }
 
     guard
@@ -601,12 +598,12 @@ final class VirtualDisplayManager {
       )
     else {
       stopMacDisplayHelper(process, input: input, output: output)
-      return -1
+      return (-1, "virtual_display_helper_failed")
     }
     guard let displayId = Int(text), displayId > 0, UInt32(exactly: displayId) != nil,
           macVirtualDisplaySessions[displayId] == nil else {
       stopMacDisplayHelper(process, input: input, output: output)
-      return -1
+      return (-1, "virtual_display_helper_failed")
     }
 
     process.terminationHandler = { [weak self] finished in
@@ -638,9 +635,9 @@ final class VirtualDisplayManager {
       macDisplayBackingMatches(displayId: displayId, config: requested)
     else {
       _ = terminateMacVirtualDisplay(displayId)
-      return -1
+      return (-1, "virtual_display_mode_failed")
     }
-    return displayId
+    return (displayId, nil)
   }
 
   private func terminateMacVirtualDisplay(_ displayId: Int) -> Bool {
@@ -1551,7 +1548,11 @@ final class VirtualDisplayManager {
     switch call.method {
 #if CLOUDPLAYPLUS_DMG_DISTRIBUTION
     case "initParsecVdd":
-      result(macVirtualDisplayAvailable())
+      if let failure = macVirtualDisplayFailure() {
+        result(FlutterError(code: "INIT_FAILED", message: "Virtual display unavailable", details: failure))
+      } else {
+        result(true)
+      }
     case "createDisplay":
       let args = call.arguments as? [String: Any]
       let rawConfigs = args?["configs"] as? [[String: Any]]
@@ -1565,14 +1566,20 @@ final class VirtualDisplayManager {
           primary: primaryConfig,
           rawConfigs: rawConfigs
         )
-        let id = self.spawnMacVirtualDisplay(
+        let created = self.spawnMacVirtualDisplay(
           width: primaryConfig.width,
           height: primaryConfig.height,
           refreshRate: primaryConfig.refreshRate,
           configs: configs,
           retainModes: retainModes
         )
-        DispatchQueue.main.async { result(id) }
+        DispatchQueue.main.async {
+          if let failure = created.failure {
+            result(FlutterError(code: "CREATE_FAILED", message: "Failed to create display", details: failure))
+          } else {
+            result(created.id)
+          }
+        }
       }
     case "removeDisplay":
       let args = call.arguments as? [String: Any]

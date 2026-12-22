@@ -73,10 +73,12 @@ bool HardwareSimulatorPlugin::HandleDisplay(const Call& method_call, Reply& resu
     // and relies on method calls being serialized on the platform thread.
     // Moving it to a worker thread would race concurrent displays_ access.
     if (!VirtualDisplayControl::IsInitialized()) {
-      if (VirtualDisplayControl::Initialize()) {
+      const char* failure = nullptr;
+      if (VirtualDisplayControl::Initialize(&failure)) {
         result->Success(flutter::EncodableValue(true));
       } else {
-        result->Error("INIT_FAILED", "Failed to initialize ParsecVdd");
+        result->Error("INIT_FAILED", "Failed to initialize ParsecVdd",
+                      flutter::EncodableValue(failure ? failure : "virtual_display_unavailable"));
       }
     } else {
       result->Success(flutter::EncodableValue(true));
@@ -104,11 +106,13 @@ bool HardwareSimulatorPlugin::HandleDisplay(const Call& method_call, Reply& resu
                  requested = {static_cast<int>(width), static_cast<int>(height), static_cast<int>(hz)};
              }
          }
-         int displayId = VirtualDisplayControl::AddDisplay(is_exclusive, requested);
+         const char* failure = nullptr;
+         int displayId = VirtualDisplayControl::AddDisplay(is_exclusive, requested, &failure);
          if (displayId >= 0) {
              result->Success(flutter::EncodableValue(displayId));
          } else {
-             result->Error("CREATE_FAILED", "Failed to create display");
+             result->Error("CREATE_FAILED", "Failed to create display",
+                           flutter::EncodableValue(failure ? failure : "virtual_display_create_failed"));
          }
      } else {
          result->Error("NOT_INITIALIZED", "Parsec not initialized");

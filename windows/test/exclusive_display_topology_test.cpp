@@ -277,6 +277,18 @@ static void TestScalingReadback(std::vector<DISPLAYCONFIG_PATH_INFO> request,
 class VirtualDisplayControlTestPeer {
 public:
     static void Run() {
+        const char* failure = nullptr;
+        CHECK(VirtualDisplayControl::AddDisplay(false, {}, &failure) < 0);
+        CHECK(std::strcmp(failure, "virtual_display_unavailable") == 0);
+        VirtualDisplayControl::initialized_ = true;
+        VirtualDisplayControl::vdd_handle_ = reinterpret_cast<HANDLE>(1);
+        VirtualDisplayControl::has_backup_ = true;
+        CHECK(VirtualDisplayControl::AddDisplay(true, {}, &failure) < 0);
+        CHECK(std::strcmp(failure, "virtual_display_busy") == 0);
+        VirtualDisplayControl::has_backup_ = false;
+        VirtualDisplayControl::vdd_handle_ = INVALID_HANDLE_VALUE;
+        VirtualDisplayControl::initialized_ = false;
+
         current_paths.resize(2);
         active_modes.resize(2);
         for (UINT32 i = 0; i < 2; ++i) {

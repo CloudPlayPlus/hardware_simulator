@@ -19,11 +19,11 @@ public:
         Unknown
     };
 
-    static bool Initialize();
+    static bool Initialize(const char** failure = nullptr);
     static bool EnsureConsoleForDisplay();
     static void Shutdown();
     static int AddDisplay(bool exclusive = false,
-        VirtualDisplay::DisplayConfig requested = {});
+        VirtualDisplay::DisplayConfig requested = {}, const char** failure = nullptr);
     static bool VerifyExclusiveTarget(int display_uid);
     static bool FinishExclusiveDisplay(int uid);
     static bool RemoveDisplay(int display_uid);
