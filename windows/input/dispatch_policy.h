@@ -18,6 +18,20 @@ void SendWithDesktopRetry(Send send, Sync sync) {
   }).wait();
 }
 
+template<class Send, class Sync>
+bool SendWithDesktopRetryResult(Send send, Sync sync) {
+  return std::async(std::launch::async, [send, sync] {
+    if (send()) return true;
+    decltype(sync()) previous{};
+    while (true) {
+      const auto current = sync();
+      if (current == previous) return send();
+      previous = current;
+      if (send()) return true;
+    }
+  }).get();
+}
+
 template<class Queue, class Send, class Sync>
 bool DispatchInput(bool reseed, Queue queue, Send local, Sync sync) {
   if (reseed) {

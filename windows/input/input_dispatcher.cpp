@@ -39,9 +39,8 @@ bool send_input_verified(INPUT& i) {
                       i.mi.dwExtraInfo == kCursorReseedExtraInfo;
   if (!reseed && DesktopServiceInputClient::Instance().SendInputMessage(i))
     return true;
-  if (SendInput(1, &i, sizeof(INPUT)) == 1) return true;
-  syncThreadDesktop();
-  return SendInput(1, &i, sizeof(INPUT)) == 1;
+  return SendWithDesktopRetryResult(
+      [&] { return SendInput(1, &i, sizeof(INPUT)) == 1; }, syncThreadDesktop);
 }
 
 }  // namespace hardware_simulator
