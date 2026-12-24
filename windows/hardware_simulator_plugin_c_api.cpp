@@ -3,6 +3,7 @@
 #include <flutter/plugin_registrar_windows.h>
 
 #include "hardware_simulator_plugin.h"
+#include "input/input_dispatcher.h"
 
 void HardwareSimulatorPluginCApiRegisterWithRegistrar(
     FlutterDesktopPluginRegistrarRef registrar) {
@@ -10,4 +11,10 @@ void HardwareSimulatorPluginCApiRegisterWithRegistrar(
       flutter::PluginRegistrarManager::GetInstance()
           ->GetRegistrar<flutter::PluginRegistrarWindows>(registrar),
       FlutterDesktopPluginRegistrarGetMessenger(registrar));
+}
+
+int HardwareSimulatorSendInput(const INPUT* input) {
+  if (!input) return 0;
+  INPUT copy = *input;
+  return hardware_simulator::send_input_verified(copy) ? 1 : 0;
 }

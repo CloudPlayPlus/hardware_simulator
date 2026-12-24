@@ -34,4 +34,14 @@ bool send_input(INPUT& i) {
   return queued;
 }
 
+bool send_input_verified(INPUT& i) {
+  const bool reseed = i.type == INPUT_MOUSE &&
+                      i.mi.dwExtraInfo == kCursorReseedExtraInfo;
+  if (!reseed && DesktopServiceInputClient::Instance().SendInputMessage(i))
+    return true;
+  if (SendInput(1, &i, sizeof(INPUT)) == 1) return true;
+  syncThreadDesktop();
+  return SendInput(1, &i, sizeof(INPUT)) == 1;
+}
+
 }  // namespace hardware_simulator

@@ -12,4 +12,8 @@ constexpr ULONG_PTR kCursorReseedExtraInfo =
 HDESK syncThreadDesktop();
 bool send_input(INPUT& input);
 
+// Sends through the hardware_simulator service when available and reports the
+// actual local SendInput fallback result when the service is unavailable.
+bool send_input_verified(INPUT& input);
+
 }  // namespace hardware_simulator
