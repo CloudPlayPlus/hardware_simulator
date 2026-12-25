@@ -1,11 +1,13 @@
 #include "../input/keyboard_injector.h"
 #include "../input/mouse_injector.h"
+#include "../input/mouse_move_timing.h"
 #include "../input/input_dispatcher.h"
 #include "../capture/SmartKeyboardBlocker.h"
 #include "../input/touch_pen_controller.h"
 #include "../service/desktop_service_input_client.h"
 #include "../cursor/cursor_monitor.h"
 #include <cstdlib>
+#include <string>
 
 #define CHECK(expr) do { if (!(expr)) std::abort(); } while (0)
 
@@ -31,9 +33,9 @@ bool DesktopServiceInputClient::SendPenInput(const POINTER_TYPE_INFO& data) {
 }
 
 std::vector<INPUT> events;
-bool send_input(INPUT& input) {
+DispatchResult send_input(INPUT& input, MouseMoveTiming*) {
   events.push_back(input);
-  return true;
+  return DispatchResult::queued;
 }
 }
 
@@ -61,6 +63,16 @@ int main() {
   CHECK(events[0].mi.dwFlags == (MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE));
   CHECK(events[1].mi.dwFlags == MOUSEEVENTF_LEFTDOWN);
   CHECK(events[3].mi.dwFlags == MOUSEEVENTF_LEFTUP);
+  MouseMoveTiming unmapped;
+  performMouseMoveAbsl(0, 0, 4, true, &unmapped);
+  CHECK(events.size() == 4 && std::string(unmapped.route) == "unmapped");
+  CHECK(unmapped.attempts == 0 && unmapped.service_us == 0);
+  MouseMoveTiming mapped;
+  performMouseMoveAbsl(1, 1, 3, true, &mapped);
+  CHECK(events.size() == 5 && std::string(mapped.route) == "queued");
+  CHECK(events.back().mi.dx == events[0].mi.dx &&
+        events.back().mi.dy == events[0].mi.dy);
+  events.pop_back();
   CHECK(BuildMouseButton(4, true).mi.mouseData == XBUTTON1);
   performMouseScroll(1, 2);
   CHECK(events.size() == 6 && events[4].mi.mouseData == 1);

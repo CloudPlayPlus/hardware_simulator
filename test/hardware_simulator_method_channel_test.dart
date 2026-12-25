@@ -94,6 +94,34 @@ void main() {
     ]);
   });
 
+  test('timed absolute moves reuse one reply and accept old null replies',
+      () async {
+    final calls = <MethodCall>[];
+    const timing = <String, Object>{
+      'nativeUs': 9000000000,
+      'route': 'local',
+      'attempts': 1,
+    };
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return calls.length == 1 && Platform.isWindows ? timing : null;
+    });
+    final mouse = HWMouse();
+    final result = await mouse.traceMouseMoveAbsl(0.25, 0.75, 2);
+    expect(result, Platform.isWindows ? timing : null);
+    expect(await mouse.traceMouseMoveAbsl(0.25, 0.75, 2), isNull);
+    await platform.performMouseMoveAbsl(0.25, 0.75, 2);
+    const point = {'x': 0.25, 'y': 0.75, 'screenId': 2};
+    final traced = {
+      ...point,
+      if (Platform.isWindows) 'traceMapping': true,
+      if (Platform.isWindows) 'traceTiming': true,
+    };
+    expect(calls.map((call) => call.method), List.filled(3, 'mouseMoveA'));
+    expect(calls.map((call) => call.arguments), [traced, traced, point]);
+  });
+
   test('shortcut heartbeat acknowledges exact owner and challenge', () async {
     MethodCall? sent;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

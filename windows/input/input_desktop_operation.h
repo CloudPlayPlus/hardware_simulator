@@ -5,6 +5,8 @@
 #include <thread>
 #include <vector>
 #include "../cpp_log_shim.h"
+#include "dispatch_policy.h"
+#include "mouse_move_timing.h"
 
 inline bool IsSystemDisplayProcess() {
   HANDLE token = nullptr;
@@ -57,6 +59,42 @@ inline bool RunDesktopWorker(const std::function<bool()>& operation,
 template <typename Send>
 bool SendWithDesktopRetry(Send send) {
   return send() || RunDesktopWorker(send, DesktopWorkerMode::retryInput);
+}
+
+// Keep the same dispatch and retry policy with tracing on or off. The caller
+// waits for the worker, so attempts never update the sample concurrently.
+template <typename Queue, typename Send>
+DispatchResult DispatchWithDesktopRetry(bool reseed, Queue queue, Send send,
+                                        MouseMoveTiming* timing) {
+  auto service = [&] {
+    if (!timing) return queue();
+    const auto start = MouseMoveTiming::NowUs();
+    const bool queued = queue();
+    timing->service_us = MouseMoveTiming::NowUs() - start;
+    return queued;
+  };
+  std::int64_t first_failure = 0;
+  auto local = [&] {
+    if (!timing) return send();
+    const auto start = MouseMoveTiming::NowUs();
+    // A rejected SendInput may leave the error code unchanged.
+    SetLastError(ERROR_SUCCESS);
+    const bool sent = send();
+    const DWORD error = sent ? ERROR_SUCCESS : GetLastError();
+    const auto end = MouseMoveTiming::NowUs();
+    timing->send_us += end - start;
+    if (++timing->attempts == 1 && !sent) {
+      timing->error = error;
+      first_failure = end;
+    }
+    return sent;
+  };
+  const auto result = DispatchInput(
+      reseed, service, local, [&] { return SendWithDesktopRetry(local); });
+  // Includes worker startup, desktop attachment, retry sends and join.
+  if (first_failure && !reseed)
+    timing->retry_us = MouseMoveTiming::NowUs() - first_failure;
+  return result;
 }
 
 }  // namespace hardware_simulator

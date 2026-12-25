@@ -34,6 +34,7 @@ list(APPEND PLUGIN_SOURCES
   "input/keyboard_injector.h"
   "input/mouse_injector.cpp"
   "input/mouse_injector.h"
+  "input/mouse_move_timing.h"
   "input/repeat_monitor.h"
   "input/runtime_lease.h"
   "input/touch_pen_controller.cpp"

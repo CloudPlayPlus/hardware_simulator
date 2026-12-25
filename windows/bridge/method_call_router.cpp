@@ -1,10 +1,30 @@
 #include "../hardware_simulator_plugin.h"
 #include "../input/win_input_runtime.h"
 #include "../input/input_dispatcher.h"
+#include "../input/mouse_move_timing.h"
 #include "../capture/windows_editing_event_monitor.h"
 #include "../input/windows_text_input_injector.h"
 
 namespace hardware_simulator {
+
+namespace {
+flutter::EncodableValue MouseTimingReply(const MouseMoveTiming& timing) {
+  using Value = flutter::EncodableValue;
+  const auto total_us = MouseMoveTiming::NowUs() - timing.native_us;
+  return Value(flutter::EncodableMap{
+      {Value("nativeUs"), Value(timing.native_us)},
+      {Value("totalUs"), Value(total_us)},
+      {Value("mapUs"), Value(timing.map_us)},
+      {Value("serviceUs"), Value(timing.service_us)},
+      {Value("sendUs"), Value(timing.send_us)},
+      {Value("retryUs"), Value(timing.retry_us)},
+      {Value("sampleUs"), Value(timing.sample_us)},
+      {Value("route"), Value(timing.route)},
+      {Value("attempts"), Value(timing.attempts)},
+      {Value("error"), Value(static_cast<std::int64_t>(timing.error))},
+  });
+}
+}  // namespace
 
 void HardwareSimulatorPlugin::HandleMethodCall(const Call& call, Reply result) {
   if (HandleInput(call, result) || HandleObservers(call, result) ||
@@ -78,14 +98,25 @@ bool HardwareSimulatorPlugin::HandleInput(const Call& method_call, Reply& result
         performMouseMoveRelative(static_cast<double>(std::get<double>((deltax))), static_cast<double>(std::get<double>((deltay))));
         result->Success();
   } else if (method_call.method_name().compare("mouseMoveA") == 0) {
-        auto percentx = (args->find(flutter::EncodableValue("x")))->second;
-        auto percenty = (args->find(flutter::EncodableValue("y")))->second;
-        auto screenId = (args->find(flutter::EncodableValue("screenId")))->second;
-        const auto trace = args->find(flutter::EncodableValue("traceMapping"));
-        const bool* opt_in = trace == args->end() ? nullptr : std::get_if<bool>(&trace->second);
-        performMouseMoveAbsl(std::get<double>(percentx), std::get<double>(percenty),
-                             std::get<int>(screenId), opt_in && *opt_in);
-        result->Success();
+    using Value = flutter::EncodableValue;
+    const auto enabled = [args](const char* key) {
+      const auto it = args->find(Value(key));
+      if (it == args->end()) return false;
+      const bool* opt_in = std::get_if<bool>(&it->second);
+      return opt_in && *opt_in;
+    };
+    const bool trace_mapping = enabled("traceMapping");
+    std::optional<MouseMoveTiming> timing;
+    if (trace_mapping && enabled("traceTiming")) timing.emplace();
+    performMouseMoveAbsl(std::get<double>(args->at(Value("x"))),
+                         std::get<double>(args->at(Value("y"))),
+                         std::get<int>(args->at(Value("screenId"))),
+                         trace_mapping, timing ? &*timing : nullptr);
+    if (timing) {
+      result->Success(MouseTimingReply(*timing));
+    } else {
+      result->Success();
+    }
   } else if (method_call.method_name().compare("mouseMoveToWindowPosition") == 0) {
         auto percentx = (args->find(flutter::EncodableValue("x")))->second;
         auto percenty = (args->find(flutter::EncodableValue("y")))->second;

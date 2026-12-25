@@ -1,4 +1,5 @@
 #include "mouse_injector.h"
+#include "mouse_move_timing.h"
 #include "input_dispatcher.h"
 #include "../capture/SmartKeyboardBlocker.h"
 #include "../cpp_log_shim.h"
@@ -256,7 +257,8 @@ void performMouseMoveRelative(double x,double y){
     send_input(i);
 }
 
-void performMouseMoveAbsl(double x, double y, int screenId, bool trace_mapping) {
+void performMouseMoveAbsl(double x, double y, int screenId, bool trace_mapping,
+                          MouseMoveTiming* timing) {
     INPUT i {};
 
     i.type = INPUT_MOUSE;
@@ -271,19 +273,27 @@ void performMouseMoveAbsl(double x, double y, int screenId, bool trace_mapping) 
     trace_mapping = true;  // Preserve explicit developer diagnostic builds.
 #endif
     MouseMappingGeometry geometry;
+    const auto map_start = timing ? MouseMoveTiming::NowUs() : 0;
     const bool mapped = adjust_to_virtual_desktop(screenId, x, y, newx, newy,
                                                   trace_mapping ? &geometry : nullptr);
+    if (timing) timing->map_us = MouseMoveTiming::NowUs() - map_start;
     const char* route = "unmapped";
     if (mapped) {
         mi.dx = newx;
         mi.dy = newy;
-        route = send_input(i) ? "queued" : "local";
+        switch (send_input(i, timing)) {
+            case DispatchResult::queued: route = "queued"; break;
+            case DispatchResult::local: route = "local"; break;
+            case DispatchResult::failed: route = "failed"; break;
+        }
     }
+    if (timing) timing->route = route;
 #if defined(CPP_LOG_AVAILABLE)
-    if (trace_mapping) TraceMouseMapping(screenId, x, y, mapped, newx, newy, route, geometry);
-#else
-    (void)route;
-    (void)trace_mapping;
+    if (trace_mapping) {
+        const auto sample_start = timing ? MouseMoveTiming::NowUs() : 0;
+        TraceMouseMapping(screenId, x, y, mapped, newx, newy, route, geometry);
+        if (timing) timing->sample_us = MouseMoveTiming::NowUs() - sample_start;
+    }
 #endif
 }
 

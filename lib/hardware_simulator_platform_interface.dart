@@ -333,6 +333,12 @@ abstract class HardwareSimulatorPlatform extends PlatformInterface {
         'performMouseMoveAbsl() has not been implemented.');
   }
 
+  Future<Map<String, Object>?> traceMouseMoveAbsl(
+      double percentx, double percenty, int screenId) async {
+    await performMouseMoveAbsl(percentx, percenty, screenId);
+    return null;
+  }
+
   // Move mouse to window position. x, y is the percentage of the current window (excluding title bar) ranged from 0 - 1.
   Future<void> performMouseMoveToWindowPosition(
       double percentx, double percenty) async {

@@ -596,6 +596,18 @@ class MethodChannelHardwareSimulator extends HardwareSimulatorPlatform {
   }
 
   @override
+  Future<Map<String, Object>?> traceMouseMoveAbsl(
+      double percentx, double percenty, int screenId) {
+    if (!Platform.isWindows) {
+      return super.traceMouseMoveAbsl(percentx, percenty, screenId);
+    }
+    return methodChannel.invokeMapMethod<String, Object>(
+        'mouseMoveA',
+        _point(percentx, percenty, screenId, trace: true)
+          ..['traceTiming'] = true);
+  }
+
+  @override
   Future<void> performMouseMoveToWindowPosition(
       double percentx, double percenty) async {
     await methodChannel.invokeMethod('mouseMoveToWindowPosition', {
