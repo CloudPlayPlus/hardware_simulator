@@ -23,6 +23,11 @@ target_compile_options(input_builder_test PRIVATE /W4 /WX /EHsc /utf-8 /wd4191 /
 target_link_libraries(input_builder_test PRIVATE user32)
 add_test(NAME input_builder COMMAND input_builder_test)
 
+add_executable(window_mouse_test window_mouse_test.cpp ../input/window_mouse.cpp)
+target_compile_features(window_mouse_test PRIVATE cxx_std_17)
+target_compile_options(window_mouse_test PRIVATE /W4 /WX /utf-8)
+target_link_libraries(window_mouse_test PRIVATE user32)
+add_test(NAME window_mouse COMMAND window_mouse_test)
 
 add_executable(display_handoff_ready_test display_handoff_ready_test.cpp)
 target_compile_features(display_handoff_ready_test PRIVATE cxx_std_17)
