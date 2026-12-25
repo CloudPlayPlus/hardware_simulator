@@ -11,6 +11,7 @@ struct MonitorInfo {
     int screen_id = -1;
 };
 struct MouseMappingGeometry;
+struct MouseMoveTiming;
 void ReadMappingDesktopName(HDESK desktop, wchar_t (&name)[256]);
 std::vector<MonitorInfo> get_monitors();
 void PublishMonitors(std::vector<MonitorInfo> monitors);
@@ -21,7 +22,8 @@ bool adjust_to_virtual_desktop_pixels(int screen_id, double x, double y,
 INPUT BuildMouseButton(int button, bool release);
 void performMouseButton(int button, bool release);
 void performMouseMoveRelative(double x, double y);
-void performMouseMoveAbsl(double x, double y, int screenId, bool trace_mapping);
+void performMouseMoveAbsl(double x, double y, int screenId, bool trace_mapping,
+                          MouseMoveTiming* timing = nullptr);
 void performMouseMoveToWindowPosition(double x, double y, HWND window = nullptr,
                                       ULONG_PTR extra_info = 0);
 void performMouseScroll(double dx, double dy);

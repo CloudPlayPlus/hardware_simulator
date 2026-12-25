@@ -10,7 +10,8 @@ namespace hardware_simulator {
 constexpr ULONG_PTR kCursorReseedExtraInfo =
     static_cast<ULONG_PTR>(0x43505052);  // "CPPR"
 
-DispatchResult DispatchDesktopInput(INPUT input);
-bool send_input(INPUT& input);
+struct MouseMoveTiming;
+DispatchResult DispatchDesktopInput(INPUT input, MouseMoveTiming* timing = nullptr);
+DispatchResult send_input(INPUT& input, MouseMoveTiming* timing = nullptr);
 
 }  // namespace hardware_simulator

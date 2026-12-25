@@ -49,6 +49,13 @@ class HWMouse {
         .performMouseMoveAbsl(percentx, percenty, screenId);
   }
 
+  /// Injects one absolute move and requests Windows mapping diagnostics.
+  /// A null reply means timing is unavailable. Do not replay this move.
+  Future<Map<String, Object>?> traceMouseMoveAbsl(
+          double percentx, double percenty, int screenId) =>
+      HardwareSimulatorPlatform.instance
+          .traceMouseMoveAbsl(percentx, percenty, screenId);
+
   void performMouseMoveToWindowPosition(double percentx, double percenty) {
     HardwareSimulatorPlatform.instance
         .performMouseMoveToWindowPosition(percentx, percenty);

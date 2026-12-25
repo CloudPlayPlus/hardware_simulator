@@ -5,16 +5,15 @@
 
 namespace hardware_simulator {
 
-DispatchResult DispatchDesktopInput(INPUT i) {
+DispatchResult DispatchDesktopInput(INPUT i, MouseMoveTiming* timing) {
   const bool reseed = i.type == INPUT_MOUSE && i.mi.dwExtraInfo == kCursorReseedExtraInfo;
-  auto local = [&] { return SendInput(1, &i, sizeof(INPUT)) == 1; };
-  return DispatchInput(reseed,
+  return DispatchWithDesktopRetry(reseed,
       [&] { return DesktopServiceInputClient::Instance().SendInputMessage(i); },
-      local, [&] { return SendWithDesktopRetry(local); });
+      [&] { return SendInput(1, &i, sizeof(INPUT)) == 1; }, timing);
 }
 
-bool send_input(INPUT& i) {
-  const bool queued = DispatchDesktopInput(i) == DispatchResult::queued;
+DispatchResult send_input(INPUT& i, MouseMoveTiming* timing) {
+  const auto result = DispatchDesktopInput(i, timing);
 #if defined(CPP_LOG_AVAILABLE) && defined(CPP_INPUT_MAPPING_DIAGNOSTICS)
     if (i.type == INPUT_MOUSE) {
         static thread_local ULONGLONG next_log = 0;
@@ -22,12 +21,12 @@ bool send_input(INPUT& i) {
         if (now >= next_log) {
             next_log = now + 1000;
             CPPLOG_INFO("INPUT_MAPPING", "stage=native.route pid=%lu tid=%lu queued=%d flags=0x%lx absolute=%ld,%ld",
-                GetCurrentProcessId(), GetCurrentThreadId(), queued,
+                GetCurrentProcessId(), GetCurrentThreadId(), result == DispatchResult::queued,
                 i.mi.dwFlags, i.mi.dx, i.mi.dy);
         }
     }
 #endif
-  return queued;
+  return result;
 }
 
 }  // namespace hardware_simulator

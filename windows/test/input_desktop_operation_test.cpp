@@ -40,6 +40,43 @@ BOOL WINAPI TestClose(HDESK desktop) {
 #undef SetThreadDesktop
 #undef CloseDesktop
 
+void CheckMouseTiming() {
+  using namespace hardware_simulator;
+  const auto available = [] { return true; };
+  const auto offline = [] { return false; };
+  int sends = 0;
+  auto send = [&] {
+    ++sends;
+    return true;
+  };
+  MouseMoveTiming queued;
+  CHECK(DispatchWithDesktopRetry(false, available, send, &queued) ==
+        DispatchResult::queued);
+  CHECK(!sends && queued.attempts == 0 && queued.send_us == 0);
+  MouseMoveTiming local;
+  CHECK(DispatchWithDesktopRetry(false, offline, send, &local) ==
+        DispatchResult::local);
+  CHECK(sends == 1 && local.attempts == 1 && local.retry_us == 0);
+
+  const auto need_desktop = [] {
+    if (attached) return true;
+    SetLastError(GetCurrentThreadId() == caller ? ERROR_ACCESS_DENIED
+                                                : ERROR_BUSY);
+    return false;
+  };
+  MouseMoveTiming recovered;
+  CHECK(DispatchWithDesktopRetry(false, offline, need_desktop, &recovered) ==
+        DispatchResult::local);
+  CHECK(recovered.attempts == 3 && recovered.error == ERROR_ACCESS_DENIED);
+  CHECK(recovered.retry_us > 0 &&
+        recovered.retry_us <= MouseMoveTiming::NowUs() - recovered.native_us);
+  MouseMoveTiming failed;
+  SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+  CHECK(DispatchWithDesktopRetry(false, offline, [] { return false; }, &failed) ==
+        DispatchResult::failed);
+  CHECK(failed.attempts == 3 && failed.error == ERROR_SUCCESS);
+}
+
 int main() {
   using hardware_simulator::SendWithDesktopRetry;
   CHECK(RunDisplayOperationOnInputDesktop([&] {
@@ -91,5 +128,7 @@ int main() {
   sends = 0;
   CHECK(!SendWithDesktopRetry([&] { ++sends; return false; }));
   CHECK(sends == 2 && opens == 8 && closes == 7);
+  attach_ok = true;
+  CheckMouseTiming();
   return 0;
 }
