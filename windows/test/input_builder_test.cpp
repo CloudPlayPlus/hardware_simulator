@@ -13,7 +13,6 @@
 HWND SmartKeyboardBlocker::target_window_ = nullptr;
 void CursorMonitor::syncNow() {}
 namespace hardware_simulator {
-HDESK syncThreadDesktop() { std::abort(); }
 std::vector<std::vector<POINTER_TYPE_INFO>> frames;
 std::vector<POINTER_TYPE_INFO> pen;
 DesktopServiceInputClient::DesktopServiceInputClient() = default;

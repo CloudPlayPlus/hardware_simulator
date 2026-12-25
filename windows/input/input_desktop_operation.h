@@ -18,30 +18,53 @@ inline bool IsSystemDisplayProcess() {
   return system;
 }
 
-// SYSTEM 的隐藏 Flutter 窗口属于 Default；显示设置必须在当前输入桌面执行。
-// 独立线程不创建窗口，退出后释放桌面，不改变调用线程或前台桌面。
-inline bool RunDisplayOperationOnInputDesktop(const std::function<bool()>& operation,
-                                              bool system = IsSystemDisplayProcess()) {
-  if (!system) return operation();
+namespace hardware_simulator {
+
+enum class DesktopWorkerMode { attachFirst, retryInput };
+
+// CloseDesktop cannot release a desktop while a thread is attached to it.
+// A dedicated thread lets us join before closing, including on failure.
+inline bool RunDesktopWorker(const std::function<bool()>& operation,
+                             DesktopWorkerMode mode) {
   HDESK desktop = nullptr;
   bool success = false;
   try {
     std::thread worker([&] {
-      desktop = OpenInputDesktop(0, FALSE, GENERIC_ALL);
-      if (!desktop || !SetThreadDesktop(desktop)) {
-        CPPLOG_WARN("VDD_MODE", "Cannot attach display worker to input desktop error=%lu", GetLastError());
-        return;
-      }
       try {
+        if (mode == DesktopWorkerMode::retryInput && operation()) {
+          success = true;
+          return;
+        }
+        desktop = OpenInputDesktop(0, FALSE, GENERIC_ALL);
+        if (!desktop || !SetThreadDesktop(desktop)) {
+          CPPLOG_WARN("DESKTOP", "Cannot attach worker to input desktop error=%lu", GetLastError());
+          return;
+        }
         success = operation();
       } catch (...) {
-        CPPLOG_WARN("VDD_MODE", "Display operation failed with an exception");
+        CPPLOG_WARN("DESKTOP", "Desktop operation failed with an exception");
       }
     });
     worker.join();
   } catch (...) {
-    CPPLOG_WARN("VDD_MODE", "Cannot create display operation thread");
+    CPPLOG_WARN("DESKTOP", "Cannot create desktop worker");
   }
   if (desktop) CloseDesktop(desktop);
   return success;
+}
+
+// One immediate attempt, one on a fresh thread and at most one after attach.
+template <typename Send>
+bool SendWithDesktopRetry(Send send) {
+  return send() || RunDesktopWorker(send, DesktopWorkerMode::retryInput);
+}
+
+}  // namespace hardware_simulator
+
+// SYSTEM 的隐藏 Flutter 窗口属于 Default；显示设置必须在当前输入桌面执行。
+inline bool RunDisplayOperationOnInputDesktop(const std::function<bool()>& operation,
+                                              bool system = IsSystemDisplayProcess()) {
+  if (!system) return operation();
+  return hardware_simulator::RunDesktopWorker(
+      operation, hardware_simulator::DesktopWorkerMode::attachFirst);
 }

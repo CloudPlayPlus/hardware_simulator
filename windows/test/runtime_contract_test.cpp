@@ -3,6 +3,7 @@
 #include "../input/repeat_monitor.h"
 #include "../input/runtime_lease.h"
 #include <cstdlib>
+#include <future>
 #include <iostream>
 #include <vector>
 
@@ -11,23 +12,22 @@ using namespace hardware_simulator;
 using namespace std::chrono_literals;
 
 void Routing() {
-  int queued = 0, local = 0, sync = 0;
+  int queued = 0, local = 0, retries = 0;
   auto accepted = [&] { ++queued; return true; };
   auto rejected = [&] { ++queued; return false; };
   auto sent = [&] { ++local; return true; };
   auto failed = [&] { ++local; return false; };
-  auto desktop = [&] { ++sync; return 1; };
-  CHECK(DispatchInput(false, accepted, failed, desktop));
-  CHECK(queued == 1 && local == 0 && sync == 0);
-  CHECK(!DispatchInput(true, accepted, failed, desktop));
-  CHECK(queued == 1 && local == 1 && sync == 0);
-  CHECK(!DispatchInput(false, rejected, sent, desktop));
-  CHECK(queued == 2 && local == 2 && sync == 0);
-  CHECK(!DispatchInput(false, rejected, failed, desktop));
-  CHECK(queued == 3 && local == 5 && sync == 2);
-  local = sync = 0;
-  CHECK(!DispatchInput(false, rejected, [&] { return ++local == 4; }, [&] { return ++sync; }));
-  CHECK(queued == 4 && local == 4 && sync == 2);
+  auto fallback = [&] { ++retries; return false; };
+  CHECK(DispatchInput(false, accepted, failed, fallback) == DispatchResult::queued);
+  CHECK(queued == 1 && local == 0 && retries == 0);
+  CHECK(DispatchInput(true, accepted, failed, fallback) == DispatchResult::failed);
+  CHECK(queued == 1 && local == 1 && retries == 0);
+  CHECK(DispatchInput(true, accepted, sent, fallback) == DispatchResult::local);
+  CHECK(queued == 1 && local == 2 && retries == 0);
+  CHECK(DispatchInput(false, rejected, sent, fallback) == DispatchResult::failed);
+  CHECK(queued == 2 && local == 2 && retries == 1);
+  CHECK(DispatchInput(false, rejected, failed, sent) == DispatchResult::local);
+  CHECK(queued == 3 && local == 3 && retries == 1);
 }
 
 void RepeatAndClear() {
