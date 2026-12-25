@@ -1,24 +1,20 @@
 #include "input_dispatcher.h"
-#include "dispatch_policy.h"
+#include "input_desktop_operation.h"
 #include "../cpp_log_shim.h"
 #include "../service/desktop_service_input_client.h"
 
 namespace hardware_simulator {
 
-HDESK syncThreadDesktop() {
-    auto hDesk = OpenInputDesktop(DF_ALLOWOTHERACCOUNTHOOK, FALSE, GENERIC_ALL);
-    if (!hDesk) return nullptr;
-    SetThreadDesktop(hDesk);
-    CloseDesktop(hDesk);
-    // Preserve the legacy retry token. Never dereference this handle.
-    return hDesk;
+DispatchResult DispatchDesktopInput(INPUT i) {
+  const bool reseed = i.type == INPUT_MOUSE && i.mi.dwExtraInfo == kCursorReseedExtraInfo;
+  auto local = [&] { return SendInput(1, &i, sizeof(INPUT)) == 1; };
+  return DispatchInput(reseed,
+      [&] { return DesktopServiceInputClient::Instance().SendInputMessage(i); },
+      local, [&] { return SendWithDesktopRetry(local); });
 }
 
 bool send_input(INPUT& i) {
-  const bool reseed = i.type == INPUT_MOUSE && i.mi.dwExtraInfo == kCursorReseedExtraInfo;
-  const bool queued = DispatchInput(reseed,
-      [&] { return DesktopServiceInputClient::Instance().SendInputMessage(i); },
-      [&] { return SendInput(1, &i, sizeof(INPUT)) == 1; }, syncThreadDesktop);
+  const bool queued = DispatchDesktopInput(i) == DispatchResult::queued;
 #if defined(CPP_LOG_AVAILABLE) && defined(CPP_INPUT_MAPPING_DIAGNOSTICS)
     if (i.type == INPUT_MOUSE) {
         static thread_local ULONGLONG next_log = 0;

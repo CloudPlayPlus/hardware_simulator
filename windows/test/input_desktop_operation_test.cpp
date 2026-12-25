@@ -41,6 +41,7 @@ BOOL WINAPI TestClose(HDESK desktop) {
 #undef CloseDesktop
 
 int main() {
+  using hardware_simulator::SendWithDesktopRetry;
   CHECK(RunDisplayOperationOnInputDesktop([&] {
     CHECK(GetCurrentThreadId() == caller);
     CHECK(!attached);
@@ -68,5 +69,27 @@ int main() {
   attach_ok = true;
   CHECK(RunDisplayOperationOnInputDesktop(operation, true));
   CHECK(calls == 2 && closes == 4 && !attached);
+  int sends = 0;
+  CHECK(SendWithDesktopRetry([&] { ++sends; return true; }));
+  CHECK(sends == 1 && opens == 5);
+  sends = 0;
+  CHECK(SendWithDesktopRetry([&] {
+    ++sends;
+    return GetCurrentThreadId() != caller;
+  }));
+  CHECK(sends == 2 && opens == 5);
+  sends = 0;
+  CHECK(!SendWithDesktopRetry([&] {
+    ++sends;
+    CHECK(attached == (sends == 3));
+    return false;
+  }));
+  CHECK(sends == 3 && opens == 6 && closes == 5);
+  CHECK(SendWithDesktopRetry([] { return attached; }));
+  CHECK(opens == 7 && closes == 6 && !attached);
+  attach_ok = false;
+  sends = 0;
+  CHECK(!SendWithDesktopRetry([&] { ++sends; return false; }));
+  CHECK(sends == 2 && opens == 8 && closes == 7);
   return 0;
 }

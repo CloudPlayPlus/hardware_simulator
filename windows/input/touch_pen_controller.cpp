@@ -1,6 +1,5 @@
 #include "touch_pen_controller.h"
-#include "input_dispatcher.h"
-#include "dispatch_policy.h"
+#include "input_desktop_operation.h"
 #include "mouse_injector.h"
 #include "../service/desktop_service_input_client.h"
 #include "../cursor/cursor_monitor.h"
@@ -151,7 +150,7 @@ bool TouchPenController::sendTouchInput() {
 }
 
 void TouchPenController::send_touch_input() {
-    SendWithDesktopRetry([this] { return sendTouchInput(); }, syncThreadDesktop);
+    SendWithDesktopRetry([this] { return sendTouchInput(); });
 }
 
 bool TouchPenController::sendPenInput() {
@@ -174,7 +173,7 @@ bool TouchPenController::sendPenInput() {
 }
 
 void TouchPenController::send_pen_input() {
-    SendWithDesktopRetry([this] { return sendPenInput(); }, syncThreadDesktop);
+    SendWithDesktopRetry([this] { return sendPenInput(); });
 }
 
 void TouchPenController::performTouchEvent(int screenId, double x, double y, uint32_t touchId, bool isDown, bool isRepeat) {
