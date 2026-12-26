@@ -15,6 +15,8 @@ namespace hardware_simulator {
 using namespace host_input;
 
 namespace {
+// 仅 Open 和最后一次释放串行等待工作线程。收包期间只短持 registry_lock。
+std::mutex lifecycle_lock;
 std::mutex registry_lock;
 DesktopInputs* current = nullptr;
 std::weak_ptr<DesktopInputs> shared_inputs;
@@ -26,11 +28,6 @@ class DesktopInputs {
       : dispatcher([this](int id, int screen, const Packet& packet) {
           Inject(id, screen, packet);
         }) {}
-
-  ~DesktopInputs() {
-    std::lock_guard<std::mutex> lock(registry_lock);
-    if (current == this) current = nullptr;
-  }
 
  private:
   void Inject(int, int screen, const Packet& packet) {
@@ -67,11 +64,12 @@ class DesktopInputs {
 };
 
 int NativeHostInput::Open() {
-  std::lock_guard<std::mutex> lock(registry_lock);
+  std::lock_guard<std::mutex> lifecycle(lifecycle_lock);
   if (!inputs_) {
     inputs_ = shared_inputs.lock();
     if (!inputs_) {
       inputs_ = std::make_shared<DesktopInputs>();
+      std::lock_guard<std::mutex> lock(registry_lock);
       current = inputs_.get();
       shared_inputs = inputs_;
     }
@@ -86,7 +84,14 @@ int NativeHostInput::Open() {
 }
 
 NativeHostInput::~NativeHostInput() {
+  if (!inputs_) return;
+  std::lock_guard<std::mutex> lifecycle(lifecycle_lock);
   for (const int id : ids_) inputs_->dispatcher.Close(id);
+  if (inputs_.use_count() == 1) {
+    std::lock_guard<std::mutex> lock(registry_lock);
+    current = nullptr;
+  }
+  inputs_.reset();  // 最后一个引擎完成所有释放后才允许创建下一代。
 }
 
 // 版本化本机 ABI。收包回调只访问队列，不直接执行系统输入。
