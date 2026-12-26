@@ -24,6 +24,10 @@ struct Config {
 
 struct Counters {
   int64_t received = 0, rejected = 0, discarded = 0, submitted = 0;
+  int64_t coalesced = 0, abs_received = 0, abs_processed = 0, depth = 0,
+          in_flight = 0;
+  int64_t wait50 = 0, wait95 = 0, wait_max = 0, total50 = 0, total95 = 0,
+          total_max = 0, last_abs = 0;
   int64_t peak = 0, wait_us = 0, total_us = 0, tail_us = 0;
 };
 
@@ -42,12 +46,13 @@ class Dispatcher {
   static constexpr size_t kLimit = 4096;
   explicit Dispatcher(Sink sink);
   ~Dispatcher();
-  int Open();
+  int Open(bool coalesce = true);
   bool Configure(int id, Config config);
   void Close(int id);
   int64_t Receive(int id, const uint8_t* bytes, size_t size, bool binary);
   // 票号 0 查询撤权清理，正票号查询有序占位。返回 1 就绪、0 等待、-1 失效。
-  int Probe(int id, int64_t ticket, Snapshot* snapshot = nullptr);
+  int Probe(int id, int64_t ticket, Snapshot* snapshot = nullptr,
+            bool metrics = false);
   void Complete(int id, int64_t ticket);
 
  private:
@@ -58,7 +63,15 @@ class Dispatcher {
     Packet data;
     Config config;
   };
+  struct Latency {
+    std::array<int64_t, 768> bins{};
+    int64_t maximum = 0;
+    void Record(int64_t us);
+    int64_t Percentile(int64_t rank) const;
+  };
   struct Session {
+    Latency wait, total;
+    bool coalesce = true;
     Config config;
     std::deque<Item> pending;
     bool closing = false, reset = false;

@@ -55,7 +55,8 @@ std::optional<std::int64_t> ReadOptionalInt64(
 bool HardwareSimulatorPlugin::HandleInput(const Call& method_call, Reply& result) {
   const auto* args = std::get_if<flutter::EncodableMap>(method_call.arguments());
   if (method_call.method_name() == "openNativeHostInput") {
-    result->Success(flutter::EncodableValue(native_host_input_.Open()));
+    const auto coalesce = std::get_if<bool>(method_call.arguments());
+    result->Success(flutter::EncodableValue(native_host_input_.Open(!coalesce || *coalesce)));
   } else if (method_call.method_name() == "inspectNativeHostPointerUp") {
     if (windows_editing_event_monitor_) {
       windows_editing_event_monitor_->InspectAfterRemotePointerUp(
