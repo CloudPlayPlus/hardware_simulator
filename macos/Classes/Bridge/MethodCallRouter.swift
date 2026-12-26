@@ -5,6 +5,8 @@ import FlutterMacOS
 // only retain a token while background work runs. Dropping this router frees
 // pending Flutter callbacks even when a device or helper is still busy.
 final class MethodCallRouter {
+  private let session: MacInputSession
+  private var hostInputs = [Int32]()
   let displays = VirtualDisplayManager()
   let cursor: CursorMonitor
   let mouse: MouseInjector
@@ -19,6 +21,7 @@ final class MethodCallRouter {
   private var pending: [UInt64: FlutterResult] = [:]
 
   init(session: MacInputSession) {
+    self.session = session
     mouse = MouseInjector(session: session)
     cursor = CursorMonitor(session: session, displays: displays, mouse: mouse)
     scroll = ScrollInjector(session: session)
@@ -33,6 +36,10 @@ final class MethodCallRouter {
   }
 
   deinit {
+    for handle in hostInputs {
+      cpp_host_disconnect_v1(Int64(handle))
+      MacHostBackend.shared.forget(handle)
+    }
     pending.removeAll()
     gamepads.methodChannel = nil
     cursor.methodChannel = nil
@@ -59,6 +66,33 @@ final class MethodCallRouter {
     // Only async handlers need a pending reply. Keep hot pointer/keyboard
     // paths allocation-free here.
     switch call.method {
+    case "openNativeHostInput":
+      guard session == .desktop, let coalesce = call.arguments as? Bool else {
+        result(nil)
+        return
+      }
+      let backend = MacHostBackend.shared
+      hostInputs.removeAll { handle in
+        if CPPHostInputExists(handle) { return false }
+        backend.forget(handle)
+        return true
+      }
+      let handle = CPPOpenHostInput(backend, coalesce)
+      if handle > 0 {
+        hostInputs.append(handle)
+        backend.track(handle)
+      }
+      result(Int(handle))
+    case "inspectNativeHostPointerUp":
+#if CLOUDPLAYPLUS_DMG_DISTRIBUTION
+      if let args = call.arguments as? [String: Any],
+         let handle = args["handle"] as? Int32, hostInputs.contains(handle),
+         let request = args["editFocusRequestId"] as? Int {
+        text.inspectMacTextInputAfterRemotePointerUp(
+          editFocusRequestId: request, location: MacHostBackend.shared.releasePoint(handle))
+      }
+#endif
+      result(nil)
     case "createGameController", "doControlAction", "removeGameController", "subscribeGamepadRumble":
       gamepads.handle(call, result: deferred(result))
     case "prepareMacOSNativeTouch", "sendMacOSNativeTouch", "resetMacOSNativeTouch":

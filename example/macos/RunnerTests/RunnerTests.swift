@@ -10,6 +10,60 @@ import XCTest
 
 class RunnerTests: XCTestCase {
 
+  func testNativeHostSubmissionOnWorker() {
+    let backend = MacHostBackend()
+    let point = CGPoint(x: 30, y: 40)
+    var events = [String]()
+    backend.mouse.displayBounds = { id in
+      id == 42 ? CGRect(x: 0, y: 0, width: 101, height: 101) : nil
+    }
+    backend.mouse.locationForTesting = { point }
+    backend.mouse.postForTesting = { type, location, clicks in
+      XCTAssertFalse(Thread.isMainThread)
+      if type == .leftMouseDragged { XCTAssertEqual(location, CGPoint(x: 30.25, y: 39.5)) }
+      events.append("mouse-\(type.rawValue)-\(clicks)")
+    }
+    backend.keyboard.keyboardPostForTesting = { _, down, _, _ in
+      events.append(down ? "key-down" : "key-up")
+    }
+    backend.wheel.postForTesting = { event in
+      XCTAssertEqual(event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+                     Int64(CGMomentumScrollPhase.end.rawValue))
+      events.append("wheel")
+    }
+    backend.track(1)
+    let done = expectation(description: "按提交顺序完成")
+    DispatchQueue.global().async {
+      XCTAssertEqual(backend.moveAbsolute(0.3, y: 0.4, display: 7), 0)
+      XCTAssertEqual(backend.moveAbsolute(0.3, y: 0.4, display: 42), 1)
+      backend.key(0xa0, down: true)
+      backend.button(1, down: true, session: 1, display: 42)
+      backend.moveRelative(0.25, y: -0.5, display: 42)
+      backend.button(1, down: false, session: 1, display: 42)
+      backend.button(1, down: true, session: 1, display: 42)
+      backend.button(1, down: false, session: 1, display: 42)
+      backend.scroll(0, y: 0, precise: true, phase: 5, momentum: true)
+      backend.key(0xa0, down: false)
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 3)
+    XCTAssertEqual(events, ["mouse-5-0", "key-down", "mouse-1-1", "mouse-6-0",
+                            "mouse-2-1", "mouse-1-2", "mouse-2-2", "wheel", "key-up"])
+    XCTAssertEqual(backend.releasePoint(1), point)
+    backend.forget(1)
+    XCTAssertNil(backend.releasePoint(1))
+  }
+
+  func testLoginWindowCannotOpenNativeDesktopInput() {
+    let plugin = HardwareSimulatorPlugin(session: .loginWindow)
+    var replied = false
+    plugin.handle(FlutterMethodCall(methodName: "openNativeHostInput", arguments: true)) {
+      XCTAssertNil($0)
+      replied = true
+    }
+    XCTAssertTrue(replied)
+  }
+
   private typealias KeyMapping = [[String: UInt64]]
   private let sourceKey = "HIDKeyboardModifierMappingSrc"
   private let destinationKey = "HIDKeyboardModifierMappingDst"

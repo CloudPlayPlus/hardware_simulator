@@ -17,6 +17,11 @@ enum MacOSGamepadReport {
           let lt = UInt8(fields[1]), let rt = UInt8(fields[2]),
           let lx = Int16(fields[3]), let ly = Int16(fields[4]),
           let rx = Int16(fields[5]), let ry = Int16(fields[6]) else { return nil }
+    return encode(buttons: buttons, lt: lt, rt: rt, lx: lx, ly: ly, rx: rx, ry: ry)
+  }
+
+  static func encode(buttons: UInt16, lt: UInt8, rt: UInt8, lx: Int16, ly: Int16,
+                     rx: Int16, ry: Int16) -> [UInt8] {
     func bit(_ mask: UInt16) -> UInt8 { buttons & mask == 0 ? 0 : 1 }
     func axis(_ value: Int16, inverted: Bool = false) -> UInt8 {
       let n = inverted ? -Int(value) : Int(value)

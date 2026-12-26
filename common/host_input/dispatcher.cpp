@@ -8,8 +8,9 @@
 
 namespace hardware_simulator::host_input {
 
-Dispatcher::Dispatcher(Sink sink, Gamepads* pads)
-    : sink_(std::move(sink)), pads_(pads), worker_([this] { Run(); }) {}
+Dispatcher::Dispatcher(Sink sink, Gamepads* pads, KeyboardPolicy keyboard)
+    : sink_(std::move(sink)), pads_(pads), keyboard_(std::move(keyboard)),
+      worker_([this] { Run(); }) {}
 
 Dispatcher::~Dispatcher() {
   {
@@ -122,7 +123,7 @@ int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
     if (!s.config.level) return -1;
     if (bytes[0] == 23) {
       if (size != 1) return -1;
-      packet = NextInputSource{};
+      if (keyboard_.select_source) packet = NextInputSource{};
     }
     if (auto m = std::get_if<AbsoluteMove>(&packet)) {
       if (m->screen != s.config.screen) return -1;
@@ -193,6 +194,24 @@ int Dispatcher::Probe(int id, int64_t ticket, Snapshot* snapshot,
       s.pending.back().seq < ticket)
     return -1;
   return 0;
+}
+
+void Dispatcher::Fallback(int id, int64_t ticket, PointerFallback pointer) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = sessions_.find(id);
+  if (it == sessions_.end() || ticket <= 0 || it->second.barrier != ticket)
+    return;
+  auto& s = it->second;
+  // 回退替换原占位，不能排到后续键鼠之后，也不能越过撤权或切屏。
+  if (s.config.login || !s.config.level || !std::isfinite(pointer.x) ||
+      !std::isfinite(pointer.y) || pointer.button < -5 || pointer.button > 5 ||
+      s.pending.size() >= kLimit) {
+    Fence(s, true);
+  } else {
+    s.pending.push_front({ticket, Clock::now(), pointer, s.config});
+    s.barrier = 0;
+  }
+  wake_.notify_one();
 }
 
 void Dispatcher::Complete(int id, int64_t ticket) {
@@ -289,26 +308,25 @@ void Dispatcher::Apply(int id, Session& s, Config config, const Packet& packet,
                        Snapshot& snapshot) {
   auto send = [&](const Packet& p) { sink_(id, config.raw, p); };
   if (std::holds_alternative<NextInputSource>(packet)) {
-    // Win+Space 使用物理持键快照，只临时抬起当前会话独占的修饰键。
-    if (keys_[32]) return;
-    auto modifiers = [&](bool down) {
-      for (uint8_t code :
-           std::array<uint8_t, 6>{160, 161, 162, 163, 164, 165}) {
-        if (s.keys[code] && keys_[code] == 1) send(Key{code, down});
+    keyboard_.select_source(s.keys, keys_, send);
+  } else if (auto pointer = std::get_if<PointerFallback>(&packet)) {
+    send(AbsoluteMove{static_cast<uint8_t>(config.screen),
+                      std::clamp(pointer->x, 0.0f, 1.0f),
+                      std::clamp(pointer->y, 0.0f, 1.0f)});
+    auto& held = s.fallback_buttons[pointer->pen ? 1 : 0];
+    const auto code = static_cast<uint8_t>(std::abs(pointer->button));
+    if (pointer->button > 0 && !held) {
+      held = code;
+      if (++buttons_[code] == 1) send(MouseButton{code, true});
+    } else if (pointer->button < 0 && held == code) {
+      held = 0;
+      if (--buttons_[code] == 0) {
+        send(MouseButton{code, false});
+        if (code == 1) ++snapshot.releases;
       }
-    };
-    const bool win = keys_[91] || keys_[92];
-    modifiers(false);
-    if (!win) send(Key{91, true});
-    send(Key{32, true});
-    send(Key{32, false});
-    if (!win) send(Key{91, false});
-    modifiers(true);
+    }
   } else if (auto key = std::get_if<Key>(&packet)) {
-    // Windows 的通用 Shift/Ctrl/Alt 与左侧变体注入同一扫描码。
-    auto code = key->code;
-    if (code >= 16 && code <= 18)
-      code = static_cast<uint8_t>(160 + 2 * (code - 16));
+    const auto code = keyboard_.normalize ? keyboard_.normalize(key->code) : key->code;
     if (s.keys[code] == key->down) return;
     s.keys[code] = key->down;
     if (key->down ? ++keys_[code] == 1 : --keys_[code] == 0)
@@ -354,6 +372,10 @@ void Dispatcher::Release(int id, Session& s) {
   }
   for (uint8_t i = 1; i <= 5; ++i) {
     if (s.buttons[i] && --buttons_[i] == 0) sink_(id, 0, MouseButton{i, false});
+  }
+  for (auto& button : s.fallback_buttons) {
+    if (button && --buttons_[button] == 0) sink_(id, 0, MouseButton{button, false});
+    button = 0;
   }
   s.position.reset();
   s.keys.reset();

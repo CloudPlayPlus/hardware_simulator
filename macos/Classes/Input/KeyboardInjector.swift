@@ -226,6 +226,18 @@ final class KeyboardInjector {
       }
   }
 
+  // Dispatcher 只在提交完成后才可处理下一个输入或确认清理。
+  func submitHostKey(code: Int, down: Bool) {
+    guard let mac = MacKeyMap.macKeyCode(forWindowsKey: code) else { return }
+    keyboardRepeatQueue.sync {
+      if down {
+        handleKeyDown(windowsKeyCode: code, macKeyCode: mac)
+      } else {
+        handleKeyUp(windowsKeyCode: code, macKeyCode: mac)
+      }
+    }
+  }
+
   // Function to perform key event based on Windows key code
   private func performKeyEvent(code: Int, isDown: Bool) {
       // Reverse mapping from Windows key code to macOS key code
