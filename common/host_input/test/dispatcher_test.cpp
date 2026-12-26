@@ -36,6 +36,8 @@ int main() {
       events.push_back(b->down ? 300 : -300);
     } else if (std::holds_alternative<AbsoluteMove>(packet)) {
       events.push_back(500 + screen);
+    } else if (std::holds_alternative<RelativeMove>(packet)) {
+      events.push_back(600 + screen);
     }
   });
   auto a = inputs.Open(), b = inputs.Open();
@@ -80,10 +82,11 @@ int main() {
   rx(b, {16, 13, 0});
   rx(b, {2, 1, 0, 0, 0, 0, 0, 0, 0, 0});
   rx(b, {2, 2, 0, 0, 0, 0, 0, 0, 0, 0});
+  rx(b, {4, 2, 0, 0, 128, 63, 0, 0, 0, 0});
   rx(b, {8, 1, 1});
   rx(b, {8, 1, 1});
   auto old = barrier(b);
-  assert((events == std::vector<int>{41, -41, 13, -13, 508, 300}));
+  assert((events == std::vector<int>{41, -41, 13, -13, 608, 508, 300}));
   inputs.Configure(b, {2, 3, 9, true});
   assert(inputs.Probe(b, old) < 0);
   inputs.Complete(b, old);
@@ -100,8 +103,24 @@ int main() {
   rx(source, {16, 17, 0});
   drain(source);
   assert((std::vector<int>(events.end() - 8, events.end()) ==
-          std::vector<int>{17, -17, 91, 32, -32, -91, 17, -17}));
+          std::vector<int>{162, -162, 91, 32, -32, -91, 162, -162}));
+  // 同一物理修饰键由通用键码和左键码分别持有，右键仍然独立。
+  const auto alias = inputs.Open();
+  inputs.Configure(alias, {2, 0, 0, false});
+  const auto start = events.size();
+  rx(source, {16, 16, 1});
+  rx(alias, {16, 160, 1});
+  rx(alias, {16, 161, 1});
+  drain(alias);
   inputs.Close(source);
+  Wait([&] { return inputs.Probe(source, 0) < 0; });
+  assert(events.size() == start + 2);
+  rx(alias, {16, 160, 0});
+  rx(alias, {16, 161, 0});
+  drain(alias);
+  assert((std::vector<int>(events.begin() + start, events.end()) ==
+          std::vector<int>{160, 161, -160, -161}));
+  inputs.Close(alias);
 
   const auto c = inputs.Open();
   inputs.Configure(c, {2, 0, 0, false});

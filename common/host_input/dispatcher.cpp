@@ -218,7 +218,7 @@ void Dispatcher::Apply(int id, Session& s, Config config, const Packet& packet,
     if (keys_[32]) return;
     auto modifiers = [&](bool down) {
       for (uint8_t code :
-           std::array<uint8_t, 9>{16, 17, 18, 160, 161, 162, 163, 164, 165}) {
+           std::array<uint8_t, 6>{160, 161, 162, 163, 164, 165}) {
         if (s.keys[code] && keys_[code] == 1) send(Key{code, down});
       }
     };
@@ -230,10 +230,14 @@ void Dispatcher::Apply(int id, Session& s, Config config, const Packet& packet,
     if (!win) send(Key{91, false});
     modifiers(true);
   } else if (auto key = std::get_if<Key>(&packet)) {
+    // Windows 的通用 Shift/Ctrl/Alt 与左侧变体注入同一扫描码。
     auto code = key->code;
+    if (code >= 16 && code <= 18)
+      code = static_cast<uint8_t>(160 + 2 * (code - 16));
     if (s.keys[code] == key->down) return;
     s.keys[code] = key->down;
-    if (key->down ? ++keys_[code] == 1 : --keys_[code] == 0) send(packet);
+    if (key->down ? ++keys_[code] == 1 : --keys_[code] == 0)
+      send(Key{code, key->down});
   } else if (auto abs = std::get_if<AbsoluteMove>(&packet)) {
     s.position = *abs;
     ++snapshot.moves;
@@ -257,6 +261,7 @@ void Dispatcher::Apply(int id, Session& s, Config config, const Packet& packet,
     if (std::holds_alternative<Scroll>(packet) && config.level == 1 &&
         s.position)
       send(*s.position);
+    // 协作模式只抑制空闲绝对定位，锁定鼠标的相对位移仍需实时发送。
     if (s.buttons.any()) ++snapshot.interactions;
     send(packet);
   }
