@@ -21,12 +21,38 @@ Dispatcher::~Dispatcher() {
   worker_.join();
 }
 
-int Dispatcher::Open() {
+// 微秒直方图。每 32 桶步长翻倍，分位数取所在桶上界，最大值精确记录。
+void Dispatcher::Latency::Record(int64_t us) {
+  maximum = (std::max)(maximum, us);
+  size_t start = 0;
+  while (us >= 64 && start + 64 < bins.size()) {
+    us >>= 1;
+    start += 32;
+  }
+  ++bins[start + static_cast<size_t>((std::min<int64_t>)(63, us))];
+}
+
+int64_t Dispatcher::Latency::Percentile(int64_t rank) const {
+  if (!rank) return 0;
+  for (size_t i = 0; i < bins.size(); ++i) {
+    rank -= bins[i];
+    if (rank <= 0) {
+      if (i < 64) return static_cast<int64_t>(i);
+      if (i == bins.size() - 1) return maximum;
+      const auto bound =
+          (static_cast<int64_t>(33 + i % 32) << (i / 32 - 1)) - 1;
+      return (std::min)(maximum, bound);
+    }
+  }
+  return maximum;
+}
+
+int Dispatcher::Open(bool coalesce) {
   static std::atomic<int64_t> ids{0};
   const auto id = ++ids;
   if (id > INT_MAX) return 0;
   std::lock_guard<std::mutex> lock(mutex_);
-  sessions_.try_emplace(static_cast<int>(id));
+  sessions_.try_emplace(static_cast<int>(id)).first->second.coalesce = coalesce;
   return static_cast<int>(id);
 }
 
@@ -50,6 +76,7 @@ bool Dispatcher::Configure(int id, Config config) {
       config.raw != s.config.raw || config.login != s.config.login) {
     Fence(s, false);
   }
+  ++next_;  // 即使权限升级，也不能把两侧的点合成一次注入。
   s.config = config;
   wake_.notify_one();
   return true;
@@ -59,6 +86,7 @@ void Dispatcher::Close(int id) {
   std::lock_guard<std::mutex> lock(mutex_);
   auto it = sessions_.find(id);
   if (it == sessions_.end()) return;
+  ++next_;
   Fence(it->second, true);
   wake_.notify_one();
 }
@@ -70,6 +98,7 @@ int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
   auto it = sessions_.find(id);
   if (it == sessions_.end() || it->second.closing) return -1;
   auto& s = it->second;
+  const auto seq = ++next_;
   ++s.counts.received;
   ++s.counts.rejected;
   Packet packet = Unhandled{};
@@ -93,6 +122,15 @@ int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
     }
     if (auto m = std::get_if<AbsoluteMove>(&packet)) {
       if (m->screen != s.config.screen) return -1;
+      ++s.counts.abs_received;
+      // 全进程接收序号连续且仍在队尾，说明未跨会话、控制变更或按键边界。
+      if (s.coalesce && !s.pending.empty() && s.pending.back().seq == seq - 1 &&
+          std::holds_alternative<AbsoluteMove>(s.pending.back().data)) {
+        s.pending.back() = {seq, received, packet, s.config};
+        --s.counts.rejected;
+        ++s.counts.coalesced;
+        return -1;
+      }
     }
     if (auto m = std::get_if<RelativeMove>(&packet)) {
       if (m->screen != s.config.screen || std::fabs(m->dx) >= 2147483648.0f ||
@@ -112,20 +150,32 @@ int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
   --s.counts.rejected;
   s.counts.peak =
       (std::max)(s.counts.peak, static_cast<int64_t>(s.pending.size()) + 1);
-  const auto seq = ++next_;
   s.pending.push_back({seq, received, packet, s.config});
   wake_.notify_one();
   return std::holds_alternative<Unhandled>(packet) ? seq : -1;
 }
 
-int Dispatcher::Probe(int id, int64_t ticket, Snapshot* snapshot) {
+int Dispatcher::Probe(int id, int64_t ticket, Snapshot* snapshot,
+                      bool metrics) {
   std::lock_guard<std::mutex> lock(mutex_);
   auto it = sessions_.find(id);
   if (it == sessions_.end()) return -1;
   const auto& s = it->second;
   if (snapshot) {
     *snapshot = s.snapshot;
-    snapshot->counts = s.counts;
+    auto& c = snapshot->counts;
+    c = s.counts;
+    c.depth = static_cast<int64_t>(s.pending.size());
+    if (metrics) {
+      const auto rank50 = (c.abs_processed + 1) / 2;
+      const auto rank95 = (c.abs_processed * 95 + 99) / 100;
+      c.wait50 = s.wait.Percentile(rank50);
+      c.wait95 = s.wait.Percentile(rank95);
+      c.wait_max = s.wait.maximum;
+      c.total50 = s.total.Percentile(rank50);
+      c.total95 = s.total.Percentile(rank95);
+      c.total_max = s.total.maximum;
+    }
   }
   if (!ticket) return s.reset ? 0 : 1;
   if (s.barrier == ticket) return 1;
@@ -194,10 +244,12 @@ void Dispatcher::Run() {
     }
     // 降权和换屏在锁内清空旧项。升级不把已排队的协作 hover 提升为直接控制。
     auto snapshot = s.snapshot;
+    s.counts.in_flight = 1;
     const auto started = Clock::now();
     lock.unlock();
     Apply(id, s, item.config, item.data, snapshot);
     lock.lock();
+    s.counts.in_flight = 0;
     ++s.counts.submitted;
     using namespace std::chrono;
     const auto wait =
@@ -206,6 +258,12 @@ void Dispatcher::Run() {
         duration_cast<microseconds>(Clock::now() - item.received).count();
     s.counts.total_us = (std::max)(s.counts.total_us, s.counts.tail_us);
     s.counts.wait_us = (std::max<int64_t>)(s.counts.wait_us, wait);
+    if (std::holds_alternative<AbsoluteMove>(item.data)) {
+      ++s.counts.abs_processed;
+      s.counts.last_abs = s.counts.tail_us;
+      s.wait.Record(wait);
+      s.total.Record(s.counts.tail_us);
+    }
     if (!s.reset) s.snapshot = snapshot;
   }
 }

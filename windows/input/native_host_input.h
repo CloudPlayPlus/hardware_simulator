@@ -10,7 +10,7 @@ class DesktopInputs;
 class NativeHostInput {
  public:
   ~NativeHostInput();
-  int Open();
+  int Open(bool coalesce);
 
  private:
   std::shared_ptr<DesktopInputs> inputs_;

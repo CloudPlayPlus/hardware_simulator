@@ -63,7 +63,7 @@ class DesktopInputs {
   Dispatcher dispatcher;
 };
 
-int NativeHostInput::Open() {
+int NativeHostInput::Open(bool coalesce) {
   std::lock_guard<std::mutex> lifecycle(lifecycle_lock);
   if (!inputs_) {
     inputs_ = shared_inputs.lock();
@@ -78,7 +78,7 @@ int NativeHostInput::Open() {
   ids_.erase(std::remove_if(ids_.begin(), ids_.end(),
                             [&](int id) { return d.Probe(id, 0) < 0; }),
              ids_.end());
-  const int id = d.Open();
+  const int id = d.Open(coalesce);
   if (id > 0) ids_.push_back(id);
   return id;
 }
@@ -132,8 +132,8 @@ extern "C" __declspec(dllexport) int cpp_host_probe_v1(int id, int64_t ticket,
   std::lock_guard<std::mutex> lock(registry_lock);
   if (!current || (values && count < 18)) return -1;
   Snapshot s;
-  const auto status =
-      current->dispatcher.Probe(id, ticket, values ? &s : nullptr);
+  const auto status = current->dispatcher.Probe(
+      id, ticket, values ? &s : nullptr, values && count >= 30);
   if (status == 1 && values) {
     values[0] = static_cast<double>(s.moves);
     values[1] = s.x;
@@ -153,6 +153,21 @@ extern "C" __declspec(dllexport) int cpp_host_probe_v1(int id, int64_t ticket,
     values[15] = static_cast<double>(current->queued.load());
     values[16] = static_cast<double>(current->failed.load());
     values[17] = static_cast<double>(current->unmapped.load());
+    // 原有 UI 快照只读前 18 项。启用诊断时才计算分位数。
+    if (count >= 30) {
+      values[18] = static_cast<double>(s.counts.coalesced);
+      values[19] = static_cast<double>(s.counts.abs_received);
+      values[20] = static_cast<double>(s.counts.abs_processed);
+      values[21] = static_cast<double>(s.counts.depth);
+      values[22] = static_cast<double>(s.counts.in_flight);
+      values[23] = static_cast<double>(s.counts.wait50);
+      values[24] = static_cast<double>(s.counts.wait95);
+      values[25] = static_cast<double>(s.counts.wait_max);
+      values[26] = static_cast<double>(s.counts.total50);
+      values[27] = static_cast<double>(s.counts.total95);
+      values[28] = static_cast<double>(s.counts.total_max);
+      values[29] = static_cast<double>(s.counts.last_abs);
+    }
   }
   return status;
 }

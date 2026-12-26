@@ -6,6 +6,7 @@
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <future>
 #include <vector>
 
@@ -21,7 +22,101 @@ void Wait(F done) {
   }
 }
 
+void TestMoves(bool coalesce) {
+  std::promise<void> entered, resume;
+  auto unblock = resume.get_future();
+  std::vector<int> events;
+  Dispatcher d([&](int, int, const Packet& p) {
+    if (auto m = std::get_if<AbsoluteMove>(&p)) {
+      events.push_back(static_cast<int>(m->x * 16));
+      if (events.size() == 1) {
+        entered.set_value();
+        unblock.wait();
+      }
+    } else if (auto b = std::get_if<MouseButton>(&p)) {
+      events.push_back(b->down ? 100 : -100);
+    } else if (std::holds_alternative<RelativeMove>(p)) {
+      events.push_back(200);
+    } else if (std::holds_alternative<Scroll>(p)) {
+      events.push_back(300);
+    } else if (auto k = std::get_if<Key>(&p)) {
+      events.push_back(k->down ? 400 : -400);
+    }
+  });
+  const int a = d.Open(coalesce), b = d.Open();
+  d.Configure(a, {2});
+  d.Configure(b, {2});
+  auto move = [&](int n, int id, uint8_t screen = 0) {
+    uint8_t bytes[10] = {2, screen};
+    const float x = n / 16.0f;
+    std::memcpy(bytes + 2, &x, sizeof(x));
+    assert(d.Receive(id, bytes, sizeof(bytes), true) < 0);
+  };
+  auto other = [&](std::initializer_list<uint8_t> data) {
+    return d.Receive(a, data.begin(), data.size(), true);
+  };
+  move(1, a);
+  assert(entered.get_future().wait_for(3s) == std::future_status::ready);
+  move(2, a);
+  move(3, a);
+  other({8, 1, 1});
+  move(4, a);
+  move(5, a);
+  other({8, 1, 0});
+  move(6, a);
+  move(7, b);
+  move(8, a);
+  move(9, a, 1);
+  move(10, a);
+  other({5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+  move(11, a);
+  other({16, 65, 1});
+  move(12, a);
+  other({16, 65, 0});
+  other({4, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+  other({4, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+  move(13, a);
+  const auto ticket = other({11});
+  move(14, a);
+  move(15, a);
+  Snapshot snapshot;
+  d.Probe(a, 0, &snapshot, true);
+  assert(snapshot.counts.in_flight &&
+         snapshot.counts.coalesced == (coalesce ? 3 : 0));
+  resume.set_value();
+  Wait([&] { return d.Probe(a, ticket) == 1; });
+  assert(events.back() == 13);
+  d.Complete(a, ticket);
+  Wait([&] {
+    return d.Probe(a, 0, &snapshot, true) == 1 && snapshot.x == 15 / 16.0f;
+  });
+  const auto& c = snapshot.counts;
+  assert(c.abs_received == 13 && c.abs_processed == 13 - c.coalesced);
+  assert(c.depth == 0 && !c.in_flight && c.total95 >= c.total50 &&
+         c.wait95 >= c.wait50);
+  assert((events ==
+          (coalesce ? std::vector<int>{1, 3, 100, 5, -100, 6, 7, 8, 10, 300, 11,
+                                       400, 12, -400, 200, 200, 13, 15}
+                    : std::vector<int>{1,  2,    3,   100, 4,   5,  -100,
+                                       6,  7,    8,   10,  300, 11, 400,
+                                       12, -400, 200, 200, 13,  14, 15})));
+  if (!coalesce) return;
+  const auto gate = other({11});
+  for (int i = 0; i < 8000; ++i) move(i % 16, a);
+  d.Probe(a, 0, &snapshot);
+  assert(snapshot.counts.depth <= 2 && snapshot.counts.coalesced == 8002);
+  d.Configure(a, {2, 1, 9});
+  assert(d.Probe(a, gate) < 0);
+  move(10, a, 1);
+  Wait([&] {
+    return d.Probe(a, 0, &snapshot) == 1 && snapshot.x == 10 / 16.0f;
+  });
+  assert(events.back() == 10 && snapshot.moves == 1);
+}
+
 int main() {
+  TestMoves(false);
+  TestMoves(true);
   std::vector<int> events;
   std::promise<void> entered, resume;
   auto unblock = resume.get_future();
