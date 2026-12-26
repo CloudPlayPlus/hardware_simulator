@@ -38,3 +38,5 @@ class LinuxInputDevices {
   std::unique_ptr<LinuxMouse> mouse_;
   LinuxMouseState<LinuxMouse> buttons_;
 };
+
+bool linux_mouse_button(int id, inputtino::Mouse::MOUSE_BUTTON* button);

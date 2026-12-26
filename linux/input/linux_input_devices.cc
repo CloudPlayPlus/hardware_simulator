@@ -62,3 +62,26 @@ LinuxInputDevices::ClearResult LinuxInputDevices::clear() {
   const bool mouse_ok = buttons_.clear(mouse_.get());
   return {mouse_ok, keyboard_.clear()};
 }
+
+bool linux_mouse_button(int button_id,
+                               inputtino::Mouse::MOUSE_BUTTON* button) {
+  switch (button_id) {
+    case 1:
+      *button = inputtino::Mouse::LEFT;
+      return true;
+    case 2:
+      *button = inputtino::Mouse::MIDDLE;
+      return true;
+    case 3:
+      *button = inputtino::Mouse::RIGHT;
+      return true;
+    case 4:
+      *button = inputtino::Mouse::SIDE;
+      return true;
+    case 5:
+      *button = inputtino::Mouse::EXTRA;
+      return true;
+    default:
+      return false;
+  }
+}

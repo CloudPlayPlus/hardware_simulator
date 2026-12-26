@@ -3,6 +3,7 @@
 #include <flutter_linux/flutter_linux.h>
 
 #include <memory>
+#include <set>
 
 #include "../capture/linux_edit_focus.h"
 #include "../gamepad/linux_gamepads.h"
@@ -30,6 +31,7 @@ class LinuxSession {
 
  private:
   void inspect_focus(int64_t request);
+  std::set<int> native_inputs_;
   std::shared_ptr<LinuxChannelBinding> binding_;
   LinuxEditFocus edit_focus;
   LinuxGamepads gamepads;

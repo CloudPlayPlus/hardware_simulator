@@ -84,3 +84,12 @@ bool LinuxGamepads::apply(int id, std::string_view action) {
   apply_snapshot(*controller, state);
   return true;
 }
+
+bool LinuxGamepads::apply(int id,
+                          const hardware_simulator::host_input::Gamepad& state) {
+  auto* controller = get(id);
+  if (!controller) return false;
+  apply_snapshot(*controller, {state.buttons, state.lt, state.rt, state.lx,
+                               state.ly, state.rx, state.ry});
+  return true;
+}

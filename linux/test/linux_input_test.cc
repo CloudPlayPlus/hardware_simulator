@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <functional>
@@ -6,6 +7,7 @@
 #include <set>
 #include <vector>
 #include <inputtino/input.hpp>
+#include "../input/linux_host_input.h"
 #include "../input/linux_input_devices.h"
 #include "../input/linux_mouse.h"
 namespace {
@@ -80,6 +82,62 @@ void check_concurrent_clear(unsigned pause_at) {
     if (event.type == EV_KEY && event.code == BTN_LEFT) buttons.push_back(event.value);
   }
   check(buttons == std::vector<int>({0, 1, 0}));
+}
+
+
+// 检查实际 Linux ABI 的消费、占位和物理所有权。内核边界仍由上面的替身拦截。
+void check_native_host() {
+  using namespace std::chrono_literals;
+  const int a = linux_open_host_input(true);
+  const int b = linux_open_host_input(false);
+  check(a > 0 && b > a);
+  const auto send = [](int handle, const auto& packet) {
+    return cpp_host_receive_v1(handle,
+        reinterpret_cast<const char*>(packet.data()), packet.size(), 1);
+  };
+  const auto wait_for = [](auto ready) {
+    const auto limit = std::chrono::steady_clock::now() + 5s;
+    while (!ready()) {
+      check(std::chrono::steady_clock::now() < limit);
+      std::this_thread::sleep_for(1ms);
+    }
+  };
+
+  events.clear();
+  const std::array<uint8_t, 3> generic_shift{16, 0x10, 1};
+  const std::array<uint8_t, 3> left_shift{16, 0xa0, 1};
+  check(send(a, generic_shift) < 0);  // No grant yet.
+  check(cpp_host_configure_v1(a, 1, 2, 0, 0) == 1);
+  check(cpp_host_configure_v1(b, 2, 2, 0, 0) == 1);
+  check(send(a, generic_shift) < 0);
+  check(send(b, left_shift) < 0);
+
+  const auto ticket = cpp_host_receive_v1(b, "{}", 2, 0);
+  check(ticket > 0);
+  wait_for([&] { return cpp_host_probe_v1(b, ticket, nullptr, 0) == 1; });
+  check(events.size() == 2);
+  check(events[0].type == EV_KEY && events[0].code == KEY_LEFTSHIFT &&
+        events[0].value == 1);
+
+  cpp_host_disconnect_v1(a);
+  wait_for([&] { return !linux_host_input_exists(a); });
+  check(events.size() == 2);  // b still owns the physical key.
+  check(send(a, generic_shift) < 0);
+  cpp_host_complete_v1(b, ticket);
+
+  // Distinct wheel packets retain their high-resolution units and low-resolution remainder.
+  const std::array<uint8_t, 13> wheel{
+      5, 0, 0, 0, 0, 0, 0, 0x70, 0xc2, 0, 2, 0, 0};  // dy = -60
+  check(send(b, wheel) < 0 && send(b, wheel) < 0);
+  const auto drained = cpp_host_receive_v1(b, "{}", 2, 0);
+  check(drained > 0);
+  wait_for([&] { return cpp_host_probe_v1(b, drained, nullptr, 0) == 1; });
+  check(sum(REL_WHEEL_HI_RES) == 120 && sum(REL_WHEEL) == 1);
+
+  cpp_host_disconnect_v1(b);
+  wait_for([&] { return !linux_host_input_exists(b); });
+  check(events[events.size() - 2].code == KEY_LEFTSHIFT &&
+        events[events.size() - 2].value == 0);
 }
 
 int main() {
@@ -189,5 +247,6 @@ int main() {
   for (const auto& event : events) check(event.type == EV_SYN);
   check_concurrent_clear(BTN_LEFT);
   check_concurrent_clear(KEY_A);
+  check_native_host();
   std::cout << "Linux keyboard, mouse and shared cleanup checks passed\n";
 }

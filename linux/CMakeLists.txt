@@ -11,10 +11,18 @@ project(${PROJECT_NAME} LANGUAGES CXX)
 # not be changed.
 set(PLUGIN_NAME "hardware_simulator_plugin")
 
+set(HOST_INPUT_SOURCES
+  "input/linux_host_input.cc"
+  "../common/host_input/input_packet.cpp"
+  "../common/host_input/dispatcher.cpp"
+  "../common/host_input/gamepads.cpp"
+)
+
 # Any new source files that you add to the plugin should be added here.
 list(APPEND PLUGIN_SOURCES
   "hardware_simulator_plugin.cc"
   "input/linux_input_devices.cc"
+  ${HOST_INPUT_SOURCES}
   "bridge/linux_input_methods.cc"
   "display/linux_display.cc"
   "bridge/linux_capture_methods.cc"
@@ -52,7 +60,8 @@ target_compile_definitions(${PLUGIN_NAME} PRIVATE FLUTTER_PLUGIN_IMPL)
 # dependencies here.
 target_include_directories(${PLUGIN_NAME} INTERFACE
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(${PLUGIN_NAME} PRIVATE flutter)
+find_package(Threads REQUIRED)
+target_link_libraries(${PLUGIN_NAME} PRIVATE flutter Threads::Threads)
 target_link_libraries(${PLUGIN_NAME} PRIVATE PkgConfig::GTK)
 
 pkg_check_modules(LIBEVDEV QUIET IMPORTED_TARGET libevdev)
@@ -170,7 +179,7 @@ add_executable(${TEST_RUNNER}
 )
 apply_standard_settings(${TEST_RUNNER})
 target_include_directories(${TEST_RUNNER} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(${TEST_RUNNER} PRIVATE flutter)
+target_link_libraries(${TEST_RUNNER} PRIVATE flutter Threads::Threads)
 target_link_libraries(${TEST_RUNNER} PRIVATE PkgConfig::GTK)
 target_link_libraries(${TEST_RUNNER} PRIVATE inputtino::libinputtino)
 target_link_libraries(${TEST_RUNNER} PRIVATE PkgConfig::X11 PkgConfig::POINTER)
@@ -235,12 +244,14 @@ if(HARDWARE_SIMULATOR_INPUT_TESTS)
   target_compile_options(linux_input_state_test PRIVATE -UNDEBUG)
   add_test(NAME linux_input_state COMMAND linux_input_state_test)
   add_test(NAME linux_gamescope_mapping COMMAND linux_gamescope_pointer_mapping_test)
-  add_executable(linux_input_test test/linux_input_test.cc input/linux_mouse.cc input/linux_input_devices.cc)
+  add_executable(linux_input_test test/linux_input_test.cc
+    input/linux_mouse.cc input/linux_input_devices.cc display/linux_display.cc
+    gamepad/linux_gamepads.cc ${HOST_INPUT_SOURCES})
   target_compile_features(linux_input_test PRIVATE cxx_std_17)
   add_test(NAME linux_input_devices COMMAND linux_input_test)
   target_include_directories(linux_input_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  find_package(Threads REQUIRED)
-  target_link_libraries(linux_input_test PRIVATE inputtino::libinputtino Threads::Threads)
+  target_link_libraries(linux_input_test PRIVATE inputtino::libinputtino
+    Threads::Threads PkgConfig::X11)
   if(NOT LIBEVDEV_FOUND)
     add_dependencies(linux_input_test libevdev)
   endif()
