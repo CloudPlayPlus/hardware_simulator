@@ -12,6 +12,7 @@ final class MouseInjector {
   private let inputSession: MacInputSession
   private let mouseEventSource: CGEventSource?
   private var injectedMouseButtonIds = Set<Int>()
+  var hostDoubleClickInterval: TimeInterval?
   private let maxDoubleClickDistance: CGFloat = 6
   var displayBounds: (Int) -> CGRect? = { _ in nil }
 #if CLOUDPLAYPLUS_DMG_DISTRIBUTION
@@ -103,6 +104,7 @@ final class MouseInjector {
       return MacDisplayCoordinateMapper.clamp(location, to: bounds) ?? location
   }
 
+  @discardableResult
   private func postMouse(
       button: CGMouseButton,
       type: CGEventType,
@@ -111,7 +113,7 @@ final class MouseInjector {
       clickCount: Int64,
       screenId: Int? = nil,
       screenBounds: CGRect? = nil
-  ) {
+  ) -> Bool {
       let location = clampMouseLocation(
           rawLocation,
           screenId: screenId,
@@ -120,7 +122,7 @@ final class MouseInjector {
 #if DEBUG
       if let postForTesting {
           postForTesting(type, location, clickCount)
-          return
+          return true
       }
 #endif
       let event = CGEvent(
@@ -138,12 +140,14 @@ final class MouseInjector {
 
       // Mirrors Sunshine: some macOS apps only observe the cursor position
       // correctly when the hardware cursor is warped after a synthetic event.
-      CGWarpMouseCursorPosition(location)
+      let result = CGWarpMouseCursorPosition(location)
+      return event != nil && result == .success
   }
 
-  func performMouseMoveAbsl(x: Double, y: Double, screenId: Int) {
+  @discardableResult
+  func performMouseMoveAbsl(x: Double, y: Double, screenId: Int) -> Int32 {
       guard let bounds = displayBounds(screenId) else {
-          return
+          return 0
       }
       currentDisplayId = screenId
 
@@ -152,12 +156,12 @@ final class MouseInjector {
           yPercent: y,
           bounds: bounds
       ) else {
-          return
+          return 0
       }
 
       let injectedMove = injectedMouseMoveEvent()
       let previousLocation = currentMouseLocation() ?? location
-      postMouse(
+      let posted = postMouse(
           button: injectedMove.button,
           type: injectedMove.type,
           location: location,
@@ -169,6 +173,7 @@ final class MouseInjector {
 #if CLOUDPLAYPLUS_DMG_DISTRIBUTION
       didMove?()
 #endif
+      return posted ? 1 : -1
   }
 
   func performMouseMoveRelative(dx: Double, dy: Double, screenId: Int) {
@@ -204,11 +209,15 @@ final class MouseInjector {
       }
   }
 
-  func performMouseButton(buttonId: Int, isDown: Bool) {
+  @discardableResult
+  func performMouseButton(buttonId: Int, isDown: Bool, screenId: Int? = nil) -> CGPoint? {
+      if let screenId {
+          if isDown && displayBounds(screenId) == nil { return nil }
+          currentDisplayId = screenId
+      }
       guard let mouseButton = mouseButton(for: buttonId),
             let mouseEventType = mouseButtonEventType(buttonId: buttonId, isDown: isDown) else {
-          print("Unsupported buttonId")
-          return
+          return nil
       }
 
       // 获取当前鼠标位置
@@ -223,11 +232,12 @@ final class MouseInjector {
               clickCount: clickCount
           )
           updateMouseClickStateAfterPost(buttonId: buttonId, isDown: isDown, location: currentLocation, clickCount: clickCount)
+          return currentLocation
       } else {
           if !isDown {
               updateInjectedMouseButtonState(buttonId: buttonId, isDown: false)
           }
-          print("Failed to get current mouse location")
+          return nil
       }
   }
 
@@ -240,7 +250,7 @@ final class MouseInjector {
       }
 
       let now = Date().timeIntervalSince1970
-      let interval = NSEvent.doubleClickInterval
+      let interval = hostDoubleClickInterval ?? NSEvent.doubleClickInterval
       let sameButton = lastMouseClickButtonId == buttonId
       let closeEnough = lastMouseClickLocation.map {
           hypot(location.x - $0.x, location.y - $0.y) <= maxDoubleClickDistance

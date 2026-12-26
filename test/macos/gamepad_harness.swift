@@ -7,6 +7,8 @@ struct GamepadTests {
     precondition(Array(neutral.prefix(10)) == [1,128,128,128,128,8,0,0,0,0])
     let report = MacOSGamepadReport.encode("65529 127 255 -32768 32767 32767 -32768")!
     precondition(Array(report.prefix(10)) == [1,0,0,255,255,241,255,1,127,255])
+    precondition(report == MacOSGamepadReport.encode(buttons: 65529, lt: 127, rt: 255,
+      lx: -32768, ly: 32767, rx: 32767, ry: -32768))
     precondition(report.count == 64)
     // DS4 USB 状态字节：首次中立报告和后续输入都应标为有线满电。
     precondition(neutral[30] == 0x1b && report[30] == 0x1b)

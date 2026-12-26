@@ -16,6 +16,13 @@
 
 namespace hardware_simulator::host_input {
 
+struct KeyboardPolicy {
+  uint8_t (*normalize)(uint8_t) = nullptr;
+  // 无原生切源时由有序占位交给平台处理器。
+  std::function<void(const std::bitset<256>&, const std::array<unsigned, 256>&,
+                     const std::function<void(const Packet&)>&)> select_source;
+};
+
 struct Config {
   int level = 0;  // 禁止、协作、直接控制
   int screen = 0;
@@ -45,7 +52,8 @@ class Dispatcher {
   using Sink = std::function<void(int, int, const Packet&)>;
   // 覆盖 #1393 的 2870 点逐点对照段，并限制异常发送者的内存占用。
   static constexpr size_t kLimit = 4096;
-  explicit Dispatcher(Sink sink, Gamepads* pads = nullptr);
+  explicit Dispatcher(Sink sink, Gamepads* pads = nullptr,
+                      KeyboardPolicy keyboard = {});
   ~Dispatcher();
   int Open(bool coalesce = true);
   bool Configure(int id, Config config);
@@ -54,6 +62,7 @@ class Dispatcher {
   // 票号 0 查询撤权清理，正票号查询有序占位。返回 1 就绪、0 等待、-1 失效。
   int Probe(int id, int64_t ticket, Snapshot* snapshot = nullptr,
             bool metrics = false);
+  void Fallback(int id, int64_t ticket, PointerFallback pointer);
   void Complete(int id, int64_t ticket);
 
  private:
@@ -85,6 +94,7 @@ class Dispatcher {
     // 以下只由工作线程访问。
     std::bitset<256> keys;
     std::bitset<6> buttons;
+    std::array<uint8_t, 2> fallback_buttons{};
     std::optional<AbsoluteMove> position;
   };
   void Fence(Session& session, bool closing);
@@ -95,6 +105,7 @@ class Dispatcher {
 
   Sink sink_;
   Gamepads* pads_;
+  KeyboardPolicy keyboard_;
   std::mutex mutex_;
   std::condition_variable wake_;
   std::map<int, Session> sessions_;

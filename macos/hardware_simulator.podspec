@@ -19,6 +19,7 @@ A new Flutter plugin project.
 
   s.platform = :osx, '10.11'
   s.pod_target_xcconfig = {
+    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
     'DEFINES_MODULE' => 'YES',
     'OTHER_SWIFT_FLAGS' => '$(inherited) $(CLOUDPLAYPLUS_DMG_SWIFT_FLAGS)',
   }

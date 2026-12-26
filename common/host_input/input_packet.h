@@ -10,6 +10,12 @@ namespace hardware_simulator::host_input {
 struct Unhandled {};
 struct Malformed {};
 struct NextInputSource {};
+// 仅限本机触摸/笔占位的回执。正值按下，负值松开，零只移动。
+struct PointerFallback {
+  float x, y;
+  int button;
+  bool pen;
+};
 
 struct AbsoluteMove {
   std::uint8_t screen;
@@ -40,7 +46,8 @@ struct Gamepad {
 };
 
 using Packet = std::variant<Unhandled, Malformed, AbsoluteMove, RelativeMove,
-                            Scroll, MouseButton, Key, Gamepad, NextInputSource>;
+                            Scroll, MouseButton, Key, Gamepad, NextInputSource,
+                            PointerFallback>;
 
 // 只解析 rd.control 前缀，返回值不借用收包缓冲区。接管范围由本机绑定决定。
 // 解析成功仍须校验会话、权限、映射和后端数值范围。

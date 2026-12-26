@@ -6,8 +6,10 @@
 #include <mutex>
 
 #include "../../common/host_input/dispatcher.h"
+#include "../../common/host_input/probe.h"
 #include "../cpp_log_shim.h"
 #include "../gamepad/gamecontroller_manager.h"
+#include "host_keyboard.h"
 #include "mouse_injector.h"
 #include "mouse_move_timing.h"
 #include "runtime_lease.h"
@@ -39,7 +41,7 @@ class DesktopInputs {
   DesktopInputs()
       : dispatcher([this](int id, int screen,
                           const Packet& packet) { Inject(id, screen, packet); },
-                   &pads_) {}
+                   &pads_, WindowsHostKeyboard()) {}
 
  private:
   void Inject(int, int screen, const Packet& packet) {
@@ -152,45 +154,7 @@ extern "C" __declspec(dllexport) int cpp_host_probe_v1(int id, int64_t ticket,
                                                        double* values,
                                                        int count) {
   std::lock_guard<std::mutex> lock(registry_lock);
-  if (!current || (values && count < 18)) return -1;
-  Snapshot s;
-  const auto status = current->dispatcher.Probe(
-      id, ticket, values ? &s : nullptr, values && count >= 30);
-  if (status == 1 && values) {
-    values[0] = static_cast<double>(s.moves);
-    values[1] = s.x;
-    values[2] = s.y;
-    values[3] = s.left ? 1 : 0;
-    values[4] = static_cast<double>(s.interactions);
-    values[5] = static_cast<double>(s.releases);
-    values[6] = static_cast<double>(s.counts.received);
-    values[7] = static_cast<double>(s.counts.rejected);
-    values[8] = static_cast<double>(s.counts.discarded);
-    values[9] = static_cast<double>(s.counts.submitted);
-    values[10] = static_cast<double>(s.counts.peak);
-    values[11] = static_cast<double>(s.counts.wait_us);
-    values[12] = static_cast<double>(s.counts.total_us);
-    values[13] = static_cast<double>(s.counts.tail_us);
-    values[14] = static_cast<double>(current->local.load());
-    values[15] = static_cast<double>(current->queued.load());
-    values[16] = static_cast<double>(current->failed.load());
-    values[17] = static_cast<double>(current->unmapped.load());
-    // 原有 UI 快照只读前 18 项。启用诊断时才计算分位数。
-    if (count >= 30) {
-      values[18] = static_cast<double>(s.counts.coalesced);
-      values[19] = static_cast<double>(s.counts.abs_received);
-      values[20] = static_cast<double>(s.counts.abs_processed);
-      values[21] = static_cast<double>(s.counts.depth);
-      values[22] = static_cast<double>(s.counts.in_flight);
-      values[23] = static_cast<double>(s.counts.wait50);
-      values[24] = static_cast<double>(s.counts.wait95);
-      values[25] = static_cast<double>(s.counts.wait_max);
-      values[26] = static_cast<double>(s.counts.total50);
-      values[27] = static_cast<double>(s.counts.total95);
-      values[28] = static_cast<double>(s.counts.total_max);
-      values[29] = static_cast<double>(s.counts.last_abs);
-    }
-  }
-  return status;
+  if (!current) return -1;
+  return ProbeInputs(*current, id, ticket, values, count);
 }
 }  // namespace hardware_simulator

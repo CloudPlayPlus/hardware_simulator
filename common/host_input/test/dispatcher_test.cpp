@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "../dispatcher.h"
+#include "../../../windows/input/host_keyboard.h"
 
 #include <cassert>
 #include <chrono>
@@ -114,7 +115,50 @@ void TestMoves(bool coalesce) {
   assert(events.back() == 10 && snapshot.moves == 1);
 }
 
+void TestOrderedFallback() {
+  std::vector<int> events;
+  Dispatcher d([&](int, int screen, const Packet& p) {
+    if (auto b = std::get_if<MouseButton>(&p))
+      events.push_back(b->down ? 1 : -1);
+    if (std::holds_alternative<AbsoluteMove>(p)) events.push_back(screen);
+    if (auto key = std::get_if<Key>(&p)) events.push_back(key->code);
+  });
+  const int a = d.Open(), b = d.Open();
+  d.Configure(a, {2, 2, 42});
+  d.Configure(b, {2, 2, 43});
+  auto rx = [&](int id, std::initializer_list<uint8_t> bytes) {
+    return d.Receive(id, bytes.begin(), bytes.size(), true);
+  };
+  auto gate = [&](int id, uint8_t type) {
+    auto ticket = rx(id, {type});
+    assert(ticket > 0);
+    Wait([&] { return d.Probe(id, ticket) == 1; });
+    return ticket;
+  };
+  auto source = gate(a, 23);
+  rx(a, {16, 17, 1});
+  assert(events.empty());
+  d.Complete(a, source);
+  auto touch = gate(a, 11);
+  rx(a, {16, 17, 0});
+  d.Fallback(a, touch, {0.3f, 0.5f, 1, false});
+  auto pen = gate(a, 13);
+  assert((events == std::vector<int>{17, 42, 1, 17}));
+  d.Fallback(a, pen, {0.3f, 0.5f, 1, true});
+  rx(b, {8, 1, 1});
+  auto up = gate(a, 11);
+  d.Fallback(a, up, {0.3f, 0.5f, -1, false});
+  auto stale = gate(a, 13);
+  d.Configure(a, {0, 2, 42});
+  d.Fallback(a, stale, {0.3f, 0.5f, -1, true});
+  Wait([&] { return d.Probe(a, 0) == 1; });
+  rx(b, {8, 1, 0});
+  gate(b, 23);
+  assert((events == std::vector<int>{17, 42, 1, 17, 42, 42, -1}));
+}
+
 int main() {
+  TestOrderedFallback();
   TestMoves(false);
   TestMoves(true);
   std::vector<int> events;
@@ -134,7 +178,7 @@ int main() {
     } else if (std::holds_alternative<RelativeMove>(packet)) {
       events.push_back(600 + screen);
     }
-  });
+  }, nullptr, hardware_simulator::WindowsHostKeyboard());
   auto a = inputs.Open(), b = inputs.Open();
   auto rx = [&](int id, std::initializer_list<uint8_t> bytes) {
     return inputs.Receive(id, bytes.begin(), bytes.size(), true);
