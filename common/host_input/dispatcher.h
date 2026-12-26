@@ -11,6 +11,7 @@
 #include <optional>
 #include <thread>
 
+#include "gamepads.h"
 #include "input_packet.h"
 
 namespace hardware_simulator::host_input {
@@ -44,7 +45,7 @@ class Dispatcher {
   using Sink = std::function<void(int, int, const Packet&)>;
   // 覆盖 #1393 的 2870 点逐点对照段，并限制异常发送者的内存占用。
   static constexpr size_t kLimit = 4096;
-  explicit Dispatcher(Sink sink);
+  explicit Dispatcher(Sink sink, Gamepads* pads = nullptr);
   ~Dispatcher();
   int Open(bool coalesce = true);
   bool Configure(int id, Config config);
@@ -70,6 +71,8 @@ class Dispatcher {
     int64_t Percentile(int64_t rank) const;
   };
   struct Session {
+    int id = 0;
+    std::shared_ptr<std::atomic<bool>> pad_failure;
     Latency wait, total;
     bool coalesce = true;
     Config config;
@@ -84,13 +87,14 @@ class Dispatcher {
     std::bitset<6> buttons;
     std::optional<AbsoluteMove> position;
   };
-  static void Fence(Session& session, bool closing);
+  void Fence(Session& session, bool closing);
   void Run();
   void Apply(int id, Session& session, Config config, const Packet& packet,
              Snapshot& snapshot);
   void Release(int id, Session& session);
 
   Sink sink_;
+  Gamepads* pads_;
   std::mutex mutex_;
   std::condition_variable wake_;
   std::map<int, Session> sessions_;

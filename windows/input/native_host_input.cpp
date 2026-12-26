@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <mutex>
 
 #include "../../common/host_input/dispatcher.h"
 #include "../cpp_log_shim.h"
+#include "../gamepad/gamecontroller_manager.h"
 #include "mouse_injector.h"
 #include "mouse_move_timing.h"
 #include "runtime_lease.h"
@@ -20,14 +22,24 @@ std::mutex lifecycle_lock;
 std::mutex registry_lock;
 DesktopInputs* current = nullptr;
 std::weak_ptr<DesktopInputs> shared_inputs;
+
+bool SendRumble(int id, const Gamepads::Feedback& bytes) {
+  using Send = int (*)(int64_t, const uint8_t*, int);
+  const auto module = GetModuleHandleW(L"flutter_webrtc_plugin.dll");
+  if (!module) return false;
+  const auto address = GetProcAddress(module, "cpp_host_feedback_v1");
+  Send send = nullptr;
+  std::memcpy(&send, &address, sizeof(send));
+  return send && send(id, bytes.data(), static_cast<int>(bytes.size())) == 1;
+}
 }  // namespace
 
 class DesktopInputs {
  public:
   DesktopInputs()
-      : dispatcher([this](int id, int screen, const Packet& packet) {
-          Inject(id, screen, packet);
-        }) {}
+      : dispatcher([this](int id, int screen,
+                          const Packet& packet) { Inject(id, screen, packet); },
+                   &pads_) {}
 
  private:
   void Inject(int, int screen, const Packet& packet) {
@@ -57,6 +69,16 @@ class DesktopInputs {
   }
 
   RuntimeLease<WinInputRuntime> runtime_;
+  Gamepads pads_{
+      {GameControllerManager::CreateGameController,
+       [](int device, const Gamepad& p) {
+         return GameControllerManager::UpdateNative(
+             device, {p.buttons, p.lt, p.rt, p.lx, p.ly, p.rx, p.ry});
+       },
+       [](int device) {
+         return GameControllerManager::RemoveGameController(device, true);
+       },
+       SendRumble}};
 
  public:
   std::atomic<int64_t> local{0}, queued{0}, failed{0}, unmapped{0};

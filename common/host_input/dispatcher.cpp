@@ -8,8 +8,8 @@
 
 namespace hardware_simulator::host_input {
 
-Dispatcher::Dispatcher(Sink sink)
-    : sink_(std::move(sink)), worker_([this] { Run(); }) {}
+Dispatcher::Dispatcher(Sink sink, Gamepads* pads)
+    : sink_(std::move(sink)), pads_(pads), worker_([this] { Run(); }) {}
 
 Dispatcher::~Dispatcher() {
   {
@@ -52,11 +52,14 @@ int Dispatcher::Open(bool coalesce) {
   const auto id = ++ids;
   if (id > INT_MAX) return 0;
   std::lock_guard<std::mutex> lock(mutex_);
-  sessions_.try_emplace(static_cast<int>(id)).first->second.coalesce = coalesce;
+  auto& session = sessions_.try_emplace(static_cast<int>(id)).first->second;
+  session.id = static_cast<int>(id);
+  session.coalesce = coalesce;
   return static_cast<int>(id);
 }
 
 void Dispatcher::Fence(Session& s, bool closing) {
+  if (pads_) pads_->Reset(s.id);
   s.reset = true;
   s.closing = closing;
   s.counts.discarded += static_cast<int64_t>(s.pending.size());
@@ -103,10 +106,11 @@ int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
   ++s.counts.rejected;
   Packet packet = Unhandled{};
   if (binary) {
-    packet = Decode(bytes, size, false);
+    packet = Decode(bytes, size, pads_ != nullptr);
+    if (s.config.login && std::holds_alternative<Gamepad>(packet)) return -1;
     if (std::holds_alternative<Malformed>(packet)) return -1;
     if (std::holds_alternative<Unhandled>(packet)) {
-      // 触摸、笔、手柄和切源暂由原处理器提交。心跳不等待输入。
+      // 触摸、笔及未接管的手柄由原处理器提交。心跳不等待输入。
       if (!((bytes[0] >= 11 && bytes[0] <= 15) || bytes[0] == 17 ||
             bytes[0] == 23)) {
         --s.counts.received;
@@ -159,7 +163,13 @@ int Dispatcher::Probe(int id, int64_t ticket, Snapshot* snapshot,
                       bool metrics) {
   std::lock_guard<std::mutex> lock(mutex_);
   auto it = sessions_.find(id);
+  if (!ticket && pads_ && pads_->Releasing(id)) return 0;
   if (it == sessions_.end()) return -1;
+  if (it->second.pad_failure && *it->second.pad_failure) {
+    Fence(it->second, true);
+    wake_.notify_one();
+    return -1;
+  }
   const auto& s = it->second;
   if (snapshot) {
     *snapshot = s.snapshot;
@@ -237,6 +247,13 @@ void Dispatcher::Run() {
     }
     auto item = s.pending.front();
     s.pending.pop_front();
+    if (auto pad = std::get_if<Gamepad>(&item.data)) {
+      if (!s.pad_failure)
+        s.pad_failure = std::make_shared<std::atomic<bool>>(false);
+      pads_->Submit(id, *pad, s.pad_failure);
+      ++s.counts.submitted;
+      continue;
+    }
     if (std::holds_alternative<Unhandled>(item.data)) {
       s.barrier = item.seq;
       s.deadline = Clock::now() + std::chrono::seconds(5);

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -12,6 +13,7 @@ struct RumbleCallbackData {
   int token;
   int controller_id;
   uintptr_t owner = 0;
+  std::function<void(uint8_t, uint8_t)> native{};
 };
 
 // ViGEm unregister does not join callbacks. An opaque, never-reused cookie
