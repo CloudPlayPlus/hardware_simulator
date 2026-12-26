@@ -1,0 +1,288 @@
+#include "dispatcher.h"
+
+#include <algorithm>
+#include <atomic>
+#include <climits>
+#include <cmath>
+#include <utility>
+
+namespace hardware_simulator::host_input {
+
+Dispatcher::Dispatcher(Sink sink)
+    : sink_(std::move(sink)), worker_([this] { Run(); }) {}
+
+Dispatcher::~Dispatcher() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stopping_ = true;
+    for (auto& pair : sessions_) Fence(pair.second, true);
+    wake_.notify_all();
+  }
+  worker_.join();
+}
+
+int Dispatcher::Open() {
+  static std::atomic<int64_t> ids{0};
+  const auto id = ++ids;
+  if (id > INT_MAX) return 0;
+  std::lock_guard<std::mutex> lock(mutex_);
+  sessions_.try_emplace(static_cast<int>(id));
+  return static_cast<int>(id);
+}
+
+void Dispatcher::Fence(Session& s, bool closing) {
+  s.reset = true;
+  s.closing = closing;
+  s.counts.discarded += static_cast<int64_t>(s.pending.size());
+  s.pending.clear();
+  s.barrier = 0;
+  s.snapshot = {};
+}
+
+bool Dispatcher::Configure(int id, Config config) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = sessions_.find(id);
+  if (it == sessions_.end() || it->second.closing || config.level < 0 ||
+      config.level > 2)
+    return false;
+  auto& s = it->second;
+  if (config.level < s.config.level || config.screen != s.config.screen ||
+      config.raw != s.config.raw || config.login != s.config.login) {
+    Fence(s, false);
+  }
+  s.config = config;
+  wake_.notify_one();
+  return true;
+}
+
+void Dispatcher::Close(int id) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = sessions_.find(id);
+  if (it == sessions_.end()) return;
+  Fence(it->second, true);
+  wake_.notify_one();
+}
+
+int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
+                            bool binary) {
+  const auto received = Clock::now();
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = sessions_.find(id);
+  if (it == sessions_.end() || it->second.closing) return -1;
+  auto& s = it->second;
+  ++s.counts.received;
+  ++s.counts.rejected;
+  Packet packet = Unhandled{};
+  if (binary) {
+    packet = Decode(bytes, size, false);
+    if (std::holds_alternative<Malformed>(packet)) return -1;
+    if (std::holds_alternative<Unhandled>(packet)) {
+      // 触摸、笔、手柄和切源暂由原处理器提交。心跳不等待输入。
+      if (!((bytes[0] >= 11 && bytes[0] <= 15) || bytes[0] == 17 ||
+            bytes[0] == 23)) {
+        --s.counts.received;
+        --s.counts.rejected;
+        return 0;
+      }
+      if (s.config.login) return -1;
+    }
+    if (!s.config.level) return -1;
+    if (bytes[0] == 23) {
+      if (size != 1) return -1;
+      packet = NextInputSource{};
+    }
+    if (auto m = std::get_if<AbsoluteMove>(&packet)) {
+      if (m->screen != s.config.screen) return -1;
+    }
+    if (auto m = std::get_if<RelativeMove>(&packet)) {
+      if (m->screen != s.config.screen || std::fabs(m->dx) >= 2147483648.0f ||
+          std::fabs(m->dy) >= 2147483648.0f)
+        return -1;
+    }
+  } else if (!s.config.level || s.config.login) {
+    --s.counts.received;
+    --s.counts.rejected;
+    return 0;
+  }
+  if (s.pending.size() >= kLimit) {
+    Fence(s, true);
+    wake_.notify_one();
+    return -1;
+  }
+  --s.counts.rejected;
+  s.counts.peak =
+      (std::max)(s.counts.peak, static_cast<int64_t>(s.pending.size()) + 1);
+  const auto seq = ++next_;
+  s.pending.push_back({seq, received, packet, s.config});
+  wake_.notify_one();
+  return std::holds_alternative<Unhandled>(packet) ? seq : -1;
+}
+
+int Dispatcher::Probe(int id, int64_t ticket, Snapshot* snapshot) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = sessions_.find(id);
+  if (it == sessions_.end()) return -1;
+  const auto& s = it->second;
+  if (snapshot) {
+    *snapshot = s.snapshot;
+    snapshot->counts = s.counts;
+  }
+  if (!ticket) return s.reset ? 0 : 1;
+  if (s.barrier == ticket) return 1;
+  if (s.pending.empty() || s.pending.front().seq > ticket ||
+      s.pending.back().seq < ticket)
+    return -1;
+  return 0;
+}
+
+void Dispatcher::Complete(int id, int64_t ticket) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = sessions_.find(id);
+  if (it == sessions_.end() || ticket <= 0 || it->second.barrier != ticket)
+    return;
+  it->second.barrier = 0;
+  wake_.notify_one();
+}
+
+void Dispatcher::Run() {
+  std::unique_lock<std::mutex> lock(mutex_);
+  for (;;) {
+    if (stopping_ && sessions_.empty()) return;
+    auto chosen = sessions_.end();
+    auto deadline = Clock::time_point::max();
+    for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
+      auto& s = it->second;
+      if (s.barrier && Clock::now() >= s.deadline) Fence(s, true);
+      if (s.reset) {
+        chosen = it;
+        break;
+      }
+      if (s.barrier) {
+        deadline = (std::min)(deadline, s.deadline);
+        continue;
+      }
+      if (!s.pending.empty() &&
+          (chosen == sessions_.end() ||
+           s.pending.front().seq < chosen->second.pending.front().seq))
+        chosen = it;
+    }
+    if (chosen == sessions_.end()) {
+      if (deadline == Clock::time_point::max())
+        wake_.wait(lock);
+      else
+        wake_.wait_until(lock, deadline);
+      continue;
+    }
+    const int id = chosen->first;
+    auto& s = chosen->second;
+    if (s.reset) {
+      lock.unlock();
+      Release(id, s);
+      lock.lock();
+      if (s.closing)
+        sessions_.erase(chosen);
+      else
+        s.reset = false;
+      continue;
+    }
+    auto item = s.pending.front();
+    s.pending.pop_front();
+    if (std::holds_alternative<Unhandled>(item.data)) {
+      s.barrier = item.seq;
+      s.deadline = Clock::now() + std::chrono::seconds(5);
+      continue;
+    }
+    // 降权和换屏在锁内清空旧项。升级不把已排队的协作 hover 提升为直接控制。
+    auto snapshot = s.snapshot;
+    const auto started = Clock::now();
+    lock.unlock();
+    Apply(id, s, item.config, item.data, snapshot);
+    lock.lock();
+    ++s.counts.submitted;
+    using namespace std::chrono;
+    const auto wait =
+        duration_cast<microseconds>(started - item.received).count();
+    s.counts.tail_us =
+        duration_cast<microseconds>(Clock::now() - item.received).count();
+    s.counts.total_us = (std::max)(s.counts.total_us, s.counts.tail_us);
+    s.counts.wait_us = (std::max<int64_t>)(s.counts.wait_us, wait);
+    if (!s.reset) s.snapshot = snapshot;
+  }
+}
+
+void Dispatcher::Apply(int id, Session& s, Config config, const Packet& packet,
+                       Snapshot& snapshot) {
+  auto send = [&](const Packet& p) { sink_(id, config.raw, p); };
+  if (std::holds_alternative<NextInputSource>(packet)) {
+    // Win+Space 使用物理持键快照，只临时抬起当前会话独占的修饰键。
+    if (keys_[32]) return;
+    auto modifiers = [&](bool down) {
+      for (uint8_t code :
+           std::array<uint8_t, 6>{160, 161, 162, 163, 164, 165}) {
+        if (s.keys[code] && keys_[code] == 1) send(Key{code, down});
+      }
+    };
+    const bool win = keys_[91] || keys_[92];
+    modifiers(false);
+    if (!win) send(Key{91, true});
+    send(Key{32, true});
+    send(Key{32, false});
+    if (!win) send(Key{91, false});
+    modifiers(true);
+  } else if (auto key = std::get_if<Key>(&packet)) {
+    // Windows 的通用 Shift/Ctrl/Alt 与左侧变体注入同一扫描码。
+    auto code = key->code;
+    if (code >= 16 && code <= 18)
+      code = static_cast<uint8_t>(160 + 2 * (code - 16));
+    if (s.keys[code] == key->down) return;
+    s.keys[code] = key->down;
+    if (key->down ? ++keys_[code] == 1 : --keys_[code] == 0)
+      send(Key{code, key->down});
+  } else if (auto abs = std::get_if<AbsoluteMove>(&packet)) {
+    s.position = *abs;
+    ++snapshot.moves;
+    snapshot.x = abs->x;
+    snapshot.y = abs->y;
+    if (config.level == 2 || s.buttons.any()) send(packet);
+    if (s.buttons.any()) ++snapshot.interactions;
+  } else if (auto button = std::get_if<MouseButton>(&packet)) {
+    const auto code = button->id;
+    if (s.buttons[code] == button->down) return;
+    if (button->down && s.buttons.none() && config.level == 1 && s.position)
+      send(*s.position);
+    s.buttons[code] = button->down;
+    snapshot.left = s.buttons[1];
+    ++snapshot.interactions;
+    if (button->down ? ++buttons_[code] == 1 : --buttons_[code] == 0) {
+      send(packet);
+      if (!button->down && code == 1) ++snapshot.releases;
+    }
+  } else {
+    if (std::holds_alternative<Scroll>(packet) && config.level == 1 &&
+        s.position)
+      send(*s.position);
+    // 协作模式只抑制空闲绝对定位，锁定鼠标的相对位移仍需实时发送。
+    if (s.buttons.any()) ++snapshot.interactions;
+    send(packet);
+  }
+}
+
+void Dispatcher::Release(int id, Session& s) {
+  for (bool modifiers : {false, true}) {
+    for (int i = 0; i < 256; ++i) {
+      if (!s.keys[i]) continue;
+      const bool modifier = (i >= 0x10 && i <= 0x12) || i == 0x5b ||
+                            i == 0x5c || (i >= 0xa0 && i <= 0xa5);
+      if (modifier == modifiers && --keys_[i] == 0)
+        sink_(id, 0, Key{static_cast<uint8_t>(i), false});
+    }
+  }
+  for (uint8_t i = 1; i <= 5; ++i) {
+    if (s.buttons[i] && --buttons_[i] == 0) sink_(id, 0, MouseButton{i, false});
+  }
+  s.position.reset();
+  s.keys.reset();
+  s.buttons.reset();
+}
+
+}  // namespace hardware_simulator::host_input
