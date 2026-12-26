@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.15)
+project(host_input_test LANGUAGES CXX)
+enable_testing()
+
+add_executable(input_packet_test input_packet_test.cpp ../input_packet.cpp)
+target_compile_features(input_packet_test PRIVATE cxx_std_17)
+if(MSVC)
+  target_compile_options(input_packet_test PRIVATE /W4 /WX /utf-8)
+else()
+  target_compile_options(input_packet_test PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME host_input_packet COMMAND input_packet_test)
