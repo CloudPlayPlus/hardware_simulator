@@ -135,6 +135,7 @@ target_include_directories(${PLUGIN_NAME} INTERFACE
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin
   "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vigembus/lib/x64/ViGEmClient.lib"
   setupapi
+  xinput
   cfgmgr32
   user32
   ole32
@@ -191,6 +192,7 @@ if(include_${PROJECT_NAME}_tests)
     flutter_wrapper_plugin
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vigembus/lib/x64/ViGEmClient.lib"
     setupapi
+    xinput
     cfgmgr32
     user32
     ole32

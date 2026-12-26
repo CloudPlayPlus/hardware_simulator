@@ -137,6 +137,19 @@ int GameControllerManager::CreateGameController(Rumble native) {
           context.cookie = 0;
           CPPLOG_WARN("GAMEPAD", "Native gamepad rumble unavailable");
         }
+
+        // 插入成功后 XInput 可能尚未就绪，此时首个快照会被驱动初值覆盖。
+        // 只在原生手柄线程创建时等待，返回后由队列重新检查槽位和撤权。
+        const auto deadline = GetTickCount64() + 50;
+        ULONG player = 0;
+        XINPUT_STATE state{};
+        while (VIGEM_SUCCESS(vigem_target_x360_get_user_index(
+                   vigem_client, pad, &player)) &&
+               player < XUSER_MAX_COUNT &&
+               XInputGetState(player, &state) != ERROR_SUCCESS &&
+               GetTickCount64() < deadline) {
+          Sleep(1);
+        }
       }
       CPPLOG_INFO("GAMEPAD", "Game controller created in slot %d", i + 1);
       return i + 1;

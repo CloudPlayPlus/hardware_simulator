@@ -9,6 +9,15 @@
 
 namespace hardware_simulator::host_input {
 
+// 只覆盖纯摇杆更新，保留每根摇杆回中的采样。
+inline bool CanMergeAxes(const Gamepad& a, const Gamepad& b) {
+  return a.slot == b.slot && a.buttons == b.buttons && a.lt == b.lt &&
+         a.rt == b.rt && (a.lx || a.ly || a.rx || a.ry) &&
+         (b.lx || b.ly || b.rx || b.ry) &&
+         ((a.lx || a.ly) == (b.lx || b.ly)) &&
+         ((a.rx || a.ry) == (b.rx || b.ry));
+}
+
 // 从调度器领取快照后独立执行设备调用。回调不持有插件或设备的裸指针。
 class Gamepads {
  public:
@@ -22,9 +31,10 @@ class Gamepads {
   };
   explicit Gamepads(Backend backend);
   ~Gamepads();
-  void Submit(int id, const Gamepad& value,
-              const std::shared_ptr<std::atomic<bool>>& failed);
-  void Reset(int id);
+  void Submit(int id, int group, const Gamepad& value,
+              const std::shared_ptr<std::atomic<bool>>& failed,
+              int64_t seq, bool coalesce, bool first);
+  void Reset(int id, int group, bool shared);
   bool Releasing(int id);
 
  private:

@@ -54,7 +54,22 @@ std::optional<std::int64_t> ReadOptionalInt64(
 
 bool HardwareSimulatorPlugin::HandleInput(const Call& method_call, Reply& result) {
   const auto* args = std::get_if<flutter::EncodableMap>(method_call.arguments());
-  if (method_call.method_name() == "openNativeHostInput") {
+  if (method_call.method_name() == "openSharedHostInput") {
+    // 独立入口，旧插件不得把 RemoteApp 误当成普通桌面绑定。
+    const auto* options = std::get_if<flutter::EncodableList>(method_call.arguments());
+    if (!options || options->size() != 3) {
+      result->Error("invalid_input", "Invalid host input options");
+      return true;
+    }
+    const auto* pair = std::get_if<std::string>(&options->at(0));
+    const auto* only = std::get_if<bool>(&options->at(1));
+    const auto* merge = std::get_if<bool>(&options->at(2));
+    if (!pair || pair->empty() || !only || !merge) {
+      result->Error("invalid_input", "Missing host input options");
+      return true;
+    }
+    result->Success(flutter::EncodableValue(native_host_input_.Open(*merge, *pair, *only)));
+  } else if (method_call.method_name() == "openNativeHostInput") {
     const auto coalesce = std::get_if<bool>(method_call.arguments());
     result->Success(flutter::EncodableValue(native_host_input_.Open(!coalesce || *coalesce)));
   } else if (method_call.method_name() == "inspectNativeHostPointerUp") {

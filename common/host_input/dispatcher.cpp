@@ -48,7 +48,8 @@ int64_t Dispatcher::Latency::Percentile(int64_t rank) const {
   return maximum;
 }
 
-int Dispatcher::Open(bool coalesce) {
+int Dispatcher::Open(bool coalesce, const std::string& pair, bool gamepad_only) {
+  if (gamepad_only && (!pads_ || pair.empty())) return 0;
   static std::atomic<int64_t> ids{0};
   const auto id = ++ids;
   if (id > INT_MAX) return 0;
@@ -56,11 +57,31 @@ int Dispatcher::Open(bool coalesce) {
   auto& session = sessions_.try_emplace(static_cast<int>(id)).first->second;
   session.id = static_cast<int>(id);
   session.coalesce = coalesce;
+  session.gamepad_only = gamepad_only;
+  session.group = session.id;
+  if (!pair.empty()) {
+    for (const auto& entry : sessions_) {
+      if (!entry.second.closing && entry.second.pair == pair) {
+        session.group = entry.second.group;
+        break;
+      }
+    }
+    session.pair = pair;
+  }
   return static_cast<int>(id);
 }
 
 void Dispatcher::Fence(Session& s, bool closing) {
-  if (pads_) pads_->Reset(s.id);
+  if (pads_) {
+    const bool shared = !s.pair.empty() && std::any_of(
+        sessions_.begin(), sessions_.end(), [&](const auto& entry) {
+          const auto& other = entry.second;
+          return other.id != s.id && other.group == s.group && !other.closing &&
+                 other.config.level && !other.config.login;
+        });
+    pads_->Reset(s.id, s.group, shared);
+    s.seen_pads.reset();
+  }
   s.reset = true;
   s.closing = closing;
   s.counts.discarded += static_cast<int64_t>(s.pending.size());
@@ -76,6 +97,7 @@ bool Dispatcher::Configure(int id, Config config) {
       config.level > 2)
     return false;
   auto& s = it->second;
+  if (s.gamepad_only && (config.login || config.level != 2)) config.level = 0;
   if (config.level < s.config.level || config.screen != s.config.screen ||
       config.raw != s.config.raw || config.login != s.config.login) {
     Fence(s, false);
@@ -105,7 +127,18 @@ int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
   const auto seq = ++next_;
   ++s.counts.received;
   ++s.counts.rejected;
+  // RemoteApp 的控制通道禁止产生桌面键鼠或 Dart 输入占位。
+  if (s.gamepad_only) {
+    if (!binary || !bytes || !size) return -1;
+    if (bytes[0] == 0 || bytes[0] == 128) {
+      --s.counts.received;
+      --s.counts.rejected;
+      return 0;
+    }
+    if (bytes[0] != 17 || size != 14) return -1;
+  }
   Packet packet = Unhandled{};
+  bool first_pad = false;
   if (binary) {
     packet = Decode(bytes, size, pads_ != nullptr);
     if (s.config.login && std::holds_alternative<Gamepad>(packet)) return -1;
@@ -121,6 +154,21 @@ int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
       if (s.config.login) return -1;
     }
     if (!s.config.level) return -1;
+    if (auto pad = std::get_if<Gamepad>(&packet)) {
+      first_pad = !s.seen_pads.test(pad->slot);
+      s.seen_pads.set(pad->slot);
+      if (!s.pair.empty() && s.coalesce && !s.pending.empty()) {
+        auto& tail = s.pending.back();
+        auto previous = std::get_if<Gamepad>(&tail.data);
+        if (!tail.first_pad && tail.seq == seq - 1 && previous &&
+            CanMergeAxes(*previous, *pad)) {
+          tail = {seq, received, packet, s.config};
+          --s.counts.rejected;
+          ++s.counts.coalesced;
+          return -1;
+        }
+      }
+    }
     if (bytes[0] == 23) {
       if (size != 1) return -1;
       if (keyboard_.select_source) packet = NextInputSource{};
@@ -155,7 +203,7 @@ int64_t Dispatcher::Receive(int id, const uint8_t* bytes, size_t size,
   --s.counts.rejected;
   s.counts.peak =
       (std::max)(s.counts.peak, static_cast<int64_t>(s.pending.size()) + 1);
-  s.pending.push_back({seq, received, packet, s.config});
+  s.pending.push_back({seq, received, packet, s.config, first_pad});
   wake_.notify_one();
   return std::holds_alternative<Unhandled>(packet) ? seq : -1;
 }
@@ -269,7 +317,8 @@ void Dispatcher::Run() {
     if (auto pad = std::get_if<Gamepad>(&item.data)) {
       if (!s.pad_failure)
         s.pad_failure = std::make_shared<std::atomic<bool>>(false);
-      pads_->Submit(id, *pad, s.pad_failure);
+      pads_->Submit(id, s.group, *pad, s.pad_failure, item.seq,
+                    s.coalesce && !s.pair.empty(), item.first_pad);
       ++s.counts.submitted;
       continue;
     }
