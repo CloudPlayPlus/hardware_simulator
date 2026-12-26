@@ -18,6 +18,9 @@ set(PLUGIN_NAME "hardware_simulator_plugin")
 
 # Any new source files that you add to the plugin should be added here.
 list(APPEND PLUGIN_SOURCES
+  "../common/host_input/input_packet.cpp"
+  "../common/host_input/dispatcher.cpp"
+  "input/native_host_input.cpp"
   "bridge/display_methods.cpp"
   "bridge/gamepad_methods.cpp"
   "bridge/method_call_router.cpp"

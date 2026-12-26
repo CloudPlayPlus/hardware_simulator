@@ -1,0 +1,154 @@
+#include "native_host_input.h"
+
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+
+#include "../../common/host_input/dispatcher.h"
+#include "../cpp_log_shim.h"
+#include "mouse_injector.h"
+#include "mouse_move_timing.h"
+#include "runtime_lease.h"
+#include "win_input_runtime.h"
+
+namespace hardware_simulator {
+using namespace host_input;
+
+namespace {
+std::mutex registry_lock;
+DesktopInputs* current = nullptr;
+std::weak_ptr<DesktopInputs> shared_inputs;
+}  // namespace
+
+class DesktopInputs {
+ public:
+  DesktopInputs()
+      : dispatcher([this](int id, int screen, const Packet& packet) {
+          Inject(id, screen, packet);
+        }) {}
+
+  ~DesktopInputs() {
+    std::lock_guard<std::mutex> lock(registry_lock);
+    if (current == this) current = nullptr;
+  }
+
+ private:
+  void Inject(int, int screen, const Packet& packet) {
+    if (auto k = std::get_if<Key>(&packet)) {
+      runtime_->performKeyEvent(k->code, k->down);
+    } else if (auto m = std::get_if<AbsoluteMove>(&packet)) {
+      MouseMoveTiming timing;
+      performMouseMoveAbsl(m->x, m->y, screen, false, &timing);
+      if (timing.route[0] == 'l')
+        ++local;
+      else if (timing.route[0] == 'q')
+        ++queued;
+      else if (timing.route[0] == 'u')
+        ++unmapped;
+      else
+        ++failed;
+    } else if (auto r = std::get_if<RelativeMove>(&packet)) {
+      performMouseMoveRelative(r->dx, r->dy);
+    } else if (auto b = std::get_if<MouseButton>(&packet)) {
+      performMouseButton(b->id, !b->down);
+    } else if (auto scroll = std::get_if<Scroll>(&packet)) {
+      if (scroll->kind == 2)
+        performTrackpadScroll(scroll->dx, scroll->dy);
+      else
+        performMouseScroll(scroll->dx, scroll->dy);
+    }
+  }
+
+  RuntimeLease<WinInputRuntime> runtime_;
+
+ public:
+  std::atomic<int64_t> local{0}, queued{0}, failed{0}, unmapped{0};
+  Dispatcher dispatcher;
+};
+
+int NativeHostInput::Open() {
+  std::lock_guard<std::mutex> lock(registry_lock);
+  if (!inputs_) {
+    inputs_ = shared_inputs.lock();
+    if (!inputs_) {
+      inputs_ = std::make_shared<DesktopInputs>();
+      current = inputs_.get();
+      shared_inputs = inputs_;
+    }
+  }
+  auto& d = inputs_->dispatcher;
+  ids_.erase(std::remove_if(ids_.begin(), ids_.end(),
+                            [&](int id) { return d.Probe(id, 0) < 0; }),
+             ids_.end());
+  const int id = d.Open();
+  if (id > 0) ids_.push_back(id);
+  return id;
+}
+
+NativeHostInput::~NativeHostInput() {
+  for (const int id : ids_) inputs_->dispatcher.Close(id);
+}
+
+// 版本化本机 ABI。收包回调只访问队列，不直接执行系统输入。
+extern "C" __declspec(dllexport) int64_t cpp_host_receive_v1(int64_t id,
+                                                             const char* bytes,
+                                                             int size,
+                                                             int binary) {
+  std::lock_guard<std::mutex> lock(registry_lock);
+  if (!current || id <= 0 || id > INT_MAX || size < 0) return -1;
+  return current->dispatcher.Receive(static_cast<int>(id),
+                                     reinterpret_cast<const uint8_t*>(bytes),
+                                     static_cast<size_t>(size), binary != 0);
+}
+
+extern "C" __declspec(dllexport) void cpp_host_disconnect_v1(int64_t id) {
+  std::lock_guard<std::mutex> lock(registry_lock);
+  if (current && id > 0 && id <= INT_MAX)
+    current->dispatcher.Close(static_cast<int>(id));
+}
+
+extern "C" __declspec(dllexport) int cpp_host_configure_v1(int id, int level,
+                                                           int screen, int raw,
+                                                           int login) {
+  std::lock_guard<std::mutex> lock(registry_lock);
+  return current &&
+         current->dispatcher.Configure(id, {level, screen, raw, login != 0});
+}
+
+extern "C" __declspec(dllexport) void cpp_host_complete_v1(int id,
+                                                           int64_t ticket) {
+  std::lock_guard<std::mutex> lock(registry_lock);
+  if (current) current->dispatcher.Complete(id, ticket);
+}
+
+extern "C" __declspec(dllexport) int cpp_host_probe_v1(int id, int64_t ticket,
+                                                       double* values,
+                                                       int count) {
+  std::lock_guard<std::mutex> lock(registry_lock);
+  if (!current || (values && count < 18)) return -1;
+  Snapshot s;
+  const auto status =
+      current->dispatcher.Probe(id, ticket, values ? &s : nullptr);
+  if (status == 1 && values) {
+    values[0] = static_cast<double>(s.moves);
+    values[1] = s.x;
+    values[2] = s.y;
+    values[3] = s.left ? 1 : 0;
+    values[4] = static_cast<double>(s.interactions);
+    values[5] = static_cast<double>(s.releases);
+    values[6] = static_cast<double>(s.counts.received);
+    values[7] = static_cast<double>(s.counts.rejected);
+    values[8] = static_cast<double>(s.counts.discarded);
+    values[9] = static_cast<double>(s.counts.submitted);
+    values[10] = static_cast<double>(s.counts.peak);
+    values[11] = static_cast<double>(s.counts.wait_us);
+    values[12] = static_cast<double>(s.counts.total_us);
+    values[13] = static_cast<double>(s.counts.tail_us);
+    values[14] = static_cast<double>(current->local.load());
+    values[15] = static_cast<double>(current->queued.load());
+    values[16] = static_cast<double>(current->failed.load());
+    values[17] = static_cast<double>(current->unmapped.load());
+  }
+  return status;
+}
+}  // namespace hardware_simulator

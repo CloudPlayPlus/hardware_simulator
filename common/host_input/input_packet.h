@@ -9,6 +9,7 @@ namespace hardware_simulator::host_input {
 // 对已经绑定的 Host 二进制消息，只有 Unhandled 可继续由原处理器消费。
 struct Unhandled {};
 struct Malformed {};
+struct NextInputSource {};
 
 struct AbsoluteMove {
   std::uint8_t screen;
@@ -39,7 +40,7 @@ struct Gamepad {
 };
 
 using Packet = std::variant<Unhandled, Malformed, AbsoluteMove, RelativeMove,
-                            Scroll, MouseButton, Key, Gamepad>;
+                            Scroll, MouseButton, Key, Gamepad, NextInputSource>;
 
 // 只解析 rd.control 前缀，返回值不借用收包缓冲区。接管范围由本机绑定决定。
 // 解析成功仍须校验会话、权限、映射和后端数值范围。

@@ -18,6 +18,7 @@
 #include "bridge/window_bindings.h"
 #include "input/mouse_injector.h"
 #include "input/runtime_lease.h"
+#include "input/native_host_input.h"
 #include "input/win_input_runtime.h"
 
 namespace hardware_simulator {
@@ -71,6 +72,7 @@ class HardwareSimulatorPlugin : public flutter::Plugin, private WindowBindings {
 
  private:
   RuntimeLease<WinInputRuntime> runtime_;
+  NativeHostInput native_host_input_;
   // Platform callbacks may be copied before a nested send removes an engine.
   std::shared_ptr<int> lifetime_ = std::make_shared<int>(0);
   std::unique_ptr<PendingReplies> pending_replies_;
