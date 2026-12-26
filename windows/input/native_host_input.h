@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace hardware_simulator {
@@ -10,7 +11,7 @@ class DesktopInputs;
 class NativeHostInput {
  public:
   ~NativeHostInput();
-  int Open(bool coalesce);
+  int Open(bool coalesce, const std::string& pair = {}, bool gamepad_only = false);
 
  private:
   std::shared_ptr<DesktopInputs> inputs_;

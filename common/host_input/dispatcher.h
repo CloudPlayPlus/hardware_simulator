@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 
 #include "gamepads.h"
@@ -55,7 +56,8 @@ class Dispatcher {
   explicit Dispatcher(Sink sink, Gamepads* pads = nullptr,
                       KeyboardPolicy keyboard = {});
   ~Dispatcher();
-  int Open(bool coalesce = true);
+  int Open(bool coalesce = true, const std::string& pair = {},
+           bool gamepad_only = false);
   bool Configure(int id, Config config);
   void Close(int id);
   int64_t Receive(int id, const uint8_t* bytes, size_t size, bool binary);
@@ -72,6 +74,7 @@ class Dispatcher {
     Clock::time_point received;
     Packet data;
     Config config;
+    bool first_pad = false;
   };
   struct Latency {
     std::array<int64_t, 768> bins{};
@@ -81,6 +84,10 @@ class Dispatcher {
   };
   struct Session {
     int id = 0;
+    std::string pair;
+    int group = 0;
+    bool gamepad_only = false;
+    std::bitset<4> seen_pads;
     std::shared_ptr<std::atomic<bool>> pad_failure;
     Latency wait, total;
     bool coalesce = true;

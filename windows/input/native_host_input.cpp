@@ -87,7 +87,8 @@ class DesktopInputs {
   Dispatcher dispatcher;
 };
 
-int NativeHostInput::Open(bool coalesce) {
+int NativeHostInput::Open(bool coalesce, const std::string& pair,
+                          bool gamepad_only) {
   std::lock_guard<std::mutex> lifecycle(lifecycle_lock);
   if (!inputs_) {
     inputs_ = shared_inputs.lock();
@@ -102,7 +103,7 @@ int NativeHostInput::Open(bool coalesce) {
   ids_.erase(std::remove_if(ids_.begin(), ids_.end(),
                             [&](int id) { return d.Probe(id, 0) < 0; }),
              ids_.end());
-  const int id = d.Open(coalesce);
+  const int id = d.Open(coalesce, pair, gamepad_only);
   if (id > 0) ids_.push_back(id);
   return id;
 }
