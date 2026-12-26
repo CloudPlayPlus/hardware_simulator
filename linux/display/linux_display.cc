@@ -64,3 +64,40 @@ bool linux_pointer_position(int* x, int* y) {
          XQueryPointer(display.get(), DefaultRootWindow(display.get()), &root,
                        &child, x, y, &wx, &wy, &mask);
 }
+
+struct LinuxMonitorCache::State {
+  XDisplay display;
+  std::vector<MonitorBounds> monitors;
+
+  State() {
+    auto* connection = display.get();
+    if (!connection) return;
+    int event_base, error_base;
+    if (XRRQueryExtension(connection, &event_base, &error_base)) {
+      XRRSelectInput(connection, DefaultRootWindow(connection),
+                     RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask |
+                         RROutputChangeNotifyMask | RRResourceChangeNotifyMask);
+    }
+    monitors = get_monitors(connection);
+  }
+};
+
+LinuxMonitorCache::LinuxMonitorCache() = default;
+LinuxMonitorCache::~LinuxMonitorCache() = default;
+
+std::optional<MonitorBounds> LinuxMonitorCache::map(int screen, double x,
+                                                   double y) {
+  if (!state_) state_ = std::make_unique<State>();
+  auto* connection = state_->display.get();
+  if (!connection) return std::nullopt;
+
+  if (XPending(connection)) {
+    while (XEventsQueued(connection, QueuedAlready)) {
+      XEvent event;
+      XNextEvent(connection, &event);
+      XRRUpdateConfiguration(&event);
+    }
+    state_->monitors = get_monitors(connection);
+  }
+  return map_monitor_point(state_->monitors, screen, x, y);
+}

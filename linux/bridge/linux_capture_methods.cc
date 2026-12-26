@@ -1,6 +1,7 @@
 #include <dlfcn.h>
 
 #include "../display/linux_display.h"
+#include "../input/linux_host_input.h"
 #include "linux_method_helpers.h"
 #include "linux_session.h"
 
@@ -47,6 +48,7 @@ LinuxSession::LinuxSession(FlMethodChannel* channel, FlView* view)
 }
 
 LinuxSession::~LinuxSession() {
+  for (int handle : native_inputs_) cpp_host_disconnect_v1(handle);
   // Invalidate outgoing calls before capture destruction can signal unlock.
   binding_->channel = nullptr;
   binding_.reset();

@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -49,3 +50,15 @@ inline std::optional<MonitorBounds> map_monitor_point(
 // An empty list indicates that X11 is unavailable.
 std::vector<MonitorBounds> linux_monitors();
 bool linux_pointer_position(int* x, int* y);
+
+// 只在输入工作线程访问。用 RandR 通知刷新同一套监视器映射。
+class LinuxMonitorCache {
+ public:
+  LinuxMonitorCache();
+  ~LinuxMonitorCache();
+  std::optional<MonitorBounds> map(int screen, double x, double y);
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};

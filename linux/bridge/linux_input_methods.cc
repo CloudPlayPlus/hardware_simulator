@@ -2,6 +2,7 @@
 
 #include "../display/linux_display.h"
 #include "../input/linux_input_devices.h"
+#include "../input/linux_host_input.h"
 #include "linux_method_helpers.h"
 #include "linux_session.h"
 
@@ -26,29 +27,6 @@ FlMethodResponse* linux_mouse_error(const std::string& error) {
   }
   return FL_METHOD_RESPONSE(fl_method_error_response_new(
       "UINPUT_UNAVAILABLE", message.c_str(), nullptr));
-}
-
-bool mouse_button_to_inputtino(int button_id,
-                               inputtino::Mouse::MOUSE_BUTTON* button) {
-  switch (button_id) {
-    case 1:
-      *button = inputtino::Mouse::LEFT;
-      return true;
-    case 2:
-      *button = inputtino::Mouse::MIDDLE;
-      return true;
-    case 3:
-      *button = inputtino::Mouse::RIGHT;
-      return true;
-    case 4:
-      *button = inputtino::Mouse::SIDE;
-      return true;
-    case 5:
-      *button = inputtino::Mouse::EXTRA;
-      return true;
-    default:
-      return false;
-  }
 }
 
 FlMethodResponse* perform_key_event(FlValue* args) {
@@ -131,7 +109,7 @@ FlMethodResponse* perform_mouse_button(FlValue* args) {
     return bad_args("Missing or incorrect arguments for mousePress");
   }
   inputtino::Mouse::MOUSE_BUTTON button;
-  if (!mouse_button_to_inputtino(button_id, &button)) {
+  if (!linux_mouse_button(button_id, &button)) {
     return unsupported("Unsupported mouse button id.");
   }
 
@@ -172,7 +150,30 @@ FlMethodResponse* clear_all_pressed_events() {
 
 FlMethodResponse* LinuxSession::input(const char* method, FlValue* args) {
   FlMethodResponse* response = nullptr;
-  if (strcmp(method, "getMonitorCount") == 0) {
+  if (strcmp(method, "openNativeHostInput") == 0) {
+    if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_BOOL)
+      return bad_args("Expected native input coalescing flag.");
+    // Gamescope 的定位使用 GTK 显示和错误陷阱，仅在平台线程运行。
+    if (gamescope_pointer) return success_null();
+    for (auto it = native_inputs_.begin(); it != native_inputs_.end();) {
+      if (!linux_host_input_exists(*it))
+        it = native_inputs_.erase(it);
+      else
+        ++it;
+    }
+    const int handle = linux_open_host_input(fl_value_get_bool(args));
+    if (handle > 0) native_inputs_.insert(handle);
+    return success_int(handle);
+  } else if (strcmp(method, "inspectNativeHostPointerUp") == 0) {
+    bool ok = true;
+    const int handle = get_int_arg(args, "handle", &ok);
+    auto* request = ok ? fl_value_lookup_string(args, "editFocusRequestId") : nullptr;
+    if (request && fl_value_get_type(request) == FL_VALUE_TYPE_INT &&
+        native_inputs_.count(handle) && linux_host_input_exists(handle)) {
+      inspect_focus(fl_value_get_int(request));
+    }
+    return success_null();
+  } else if (strcmp(method, "getMonitorCount") == 0) {
     const auto monitors = linux_monitors();
     return monitors.empty() ? linux_display_error()
                             : success_int(static_cast<int>(monitors.size()));
