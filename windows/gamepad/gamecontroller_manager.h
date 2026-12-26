@@ -2,6 +2,7 @@
 #define GAME_CONTROLLER_MANAGER_H
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -10,8 +11,10 @@
 
 class GameControllerManager {
 public:
-  static int CreateGameController();
-  static bool RemoveGameController(int id);
+  using Rumble = std::function<void(uint8_t, uint8_t)>;
+  static int CreateGameController(Rumble native = {});
+  static bool RemoveGameController(int id, bool native = false);
+  static bool UpdateNative(int id, XUSB_REPORT report);
   static bool SubscribeRumble(int id, int token, HWND window, UINT message, uintptr_t owner);
   static bool ResolveRumble(uintptr_t owner, WPARAM cookie, int& id, int& token);
   static void StopRumbleNotifications(uintptr_t owner);

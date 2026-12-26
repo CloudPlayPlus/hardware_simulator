@@ -20,6 +20,7 @@ set(PLUGIN_NAME "hardware_simulator_plugin")
 list(APPEND PLUGIN_SOURCES
   "../common/host_input/input_packet.cpp"
   "../common/host_input/dispatcher.cpp"
+  "../common/host_input/gamepads.cpp"
   "input/native_host_input.cpp"
   "bridge/display_methods.cpp"
   "bridge/gamepad_methods.cpp"
