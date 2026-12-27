@@ -69,12 +69,11 @@ bool WindowMouseSender::Submit(WindowTarget target, INPUT* batch, UINT count) co
     request.y = batch->mi.dy;
     request.data = static_cast<int32_t>(batch[count - 1].mi.mouseData);
   }
-  if (target.verify_client) request.flags |= desktop_ipc::kVerifyWindowClient;
   if (auto result = DesktopServiceInputClient::Instance().SendWindowRequest(request))
     return *result;
+#else
+  (void)target;
 #endif
-  // 本机无法确认命中时不能自行注入。
-  if (target.verify_client) return false;
   return send(count, batch, sizeof(INPUT)) == count;
 }
 
@@ -168,7 +167,7 @@ bool SendWindowMouse(WindowTarget target, POINT screen, UINT kind, int delta) {
 std::optional<bool> RequestWindowUncover(WindowTarget target, POINT screen) {
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
   if (!target.root || !target.pid || !target.foreground || !target.recipient ||
-      target.capture || target.verify_client) return false;
+      target.capture) return false;
   desktop_ipc::WindowInput request{};
   request.created = GetTickCount64();
   request.root = reinterpret_cast<uintptr_t>(target.root);
