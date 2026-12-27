@@ -170,6 +170,7 @@ int main() {
   checked.verify_client = true;
   assert(!mouse.Send(origin, WM_LBUTTONDOWN, 0, checked));
   assert(calls == 0);
+  assert(!hardware_simulator::RequestWindowUncover({}, origin).has_value());
   CheckMapping();
   CheckButtons();
   for (int delta : {-120, 1, 240}) {

@@ -165,6 +165,27 @@ bool SendWindowMouse(WindowTarget target, POINT screen, UINT kind, int delta) {
   return kDesktop.Send(screen, kind, delta, target);
 }
 
+std::optional<bool> RequestWindowUncover(WindowTarget target, POINT screen) {
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  if (!target.root || !target.pid || !target.foreground || !target.recipient ||
+      target.capture || target.verify_client) return false;
+  desktop_ipc::WindowInput request{};
+  request.created = GetTickCount64();
+  request.root = reinterpret_cast<uintptr_t>(target.root);
+  request.pid = target.pid;
+  request.foreground = reinterpret_cast<uintptr_t>(target.foreground);
+  request.recipient = reinterpret_cast<uintptr_t>(target.recipient);
+  request.flags = desktop_ipc::kUncoverWindow;
+  request.x = screen.x;
+  request.y = screen.y;
+  return DesktopServiceInputClient::Instance().SendWindowRequest(request);
+#else
+  (void)target;
+  (void)screen;
+  return std::nullopt;
+#endif
+}
+
 bool ReleaseWindowDrag(HWND root, DWORD pid) {
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
   if (!root || !pid) return false;

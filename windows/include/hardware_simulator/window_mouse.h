@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <optional>
 
 namespace hardware_simulator {
 
@@ -31,6 +32,9 @@ WINDOW_MOUSE_API bool SendWindowInput(WindowTarget target, const INPUT& input);
 // delta for WM_MOUSEWHEEL and zero for all other messages.
 // A false result can mean only the move was inserted. Never replay a batch.
 WINDOW_MOUSE_API bool SendWindowMouse(WindowTarget target, POINT screen, UINT kind, int delta);
+
+// recipient 指向原遮挡控件。仅未选用服务时返回 nullopt。
+WINDOW_MOUSE_API std::optional<bool> RequestWindowUncover(WindowTarget target, POINT screen);
 
 // Cancel a held logical button without moving. Accepts only L/R/MBUTTONUP.
 WINDOW_MOUSE_API bool ReleaseWindowMouse(UINT up_kind);
