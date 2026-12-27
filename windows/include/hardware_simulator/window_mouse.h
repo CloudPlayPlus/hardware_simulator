@@ -18,7 +18,6 @@ struct WindowTarget {
   DWORD pid = 0;
   HWND foreground = nullptr;
   HWND capture = nullptr;
-  bool verify_client = false;
 };
 
 WINDOW_MOUSE_API bool ProbeSecureWindow(DWORD& prompt, DWORD& display);
