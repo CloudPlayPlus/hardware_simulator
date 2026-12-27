@@ -35,6 +35,9 @@ WINDOW_MOUSE_API bool SendWindowMouse(WindowTarget target, POINT screen, UINT ki
 // Cancel a held logical button without moving. Accepts only L/R/MBUTTONUP.
 WINDOW_MOUSE_API bool ReleaseWindowMouse(UINT up_kind);
 
+// 仅请求服务释放本次拖动并尝试复位。返回 true 表示已松键。
+WINDOW_MOUSE_API bool ReleaseWindowDrag(HWND root, DWORD pid);
+
 #undef WINDOW_MOUSE_API
 
 }  // namespace hardware_simulator
