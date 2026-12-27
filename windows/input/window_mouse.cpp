@@ -165,6 +165,23 @@ bool SendWindowMouse(WindowTarget target, POINT screen, UINT kind, int delta) {
   return kDesktop.Send(screen, kind, delta, target);
 }
 
+bool ReleaseWindowDrag(HWND root, DWORD pid) {
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  if (!root || !pid) return false;
+  desktop_ipc::WindowInput request{};
+  request.created = GetTickCount64();
+  request.root = reinterpret_cast<uintptr_t>(root);
+  request.pid = pid;
+  request.flags = desktop_ipc::kRestoreWindowDrag |
+                  ButtonFlag(WM_LBUTTONUP, GetSystemMetrics(SM_SWAPBUTTON) != 0);
+  return DesktopServiceInputClient::Instance().SendWindowRequest(request).value_or(false);
+#else
+  (void)root;
+  (void)pid;
+  return false;
+#endif
+}
+
 bool ReleaseWindowMouse(UINT up_kind) { return kDesktop.Release(up_kind); }
 
 }  // namespace hardware_simulator

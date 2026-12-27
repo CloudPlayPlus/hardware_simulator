@@ -163,6 +163,9 @@ void CheckFailure() {
 }  // namespace
 
 int main() {
+  // 没有服务时，恢复请求不能自行模拟额外的鼠标事件。
+  assert(!hardware_simulator::ReleaseWindowDrag(nullptr, 0));
+  assert(!hardware_simulator::ReleaseWindowDrag(reinterpret_cast<HWND>(1), 42));
   hardware_simulator::WindowTarget checked{};
   checked.verify_client = true;
   assert(!mouse.Send(origin, WM_LBUTTONDOWN, 0, checked));
