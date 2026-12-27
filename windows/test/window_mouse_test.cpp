@@ -163,6 +163,10 @@ void CheckFailure() {
 }  // namespace
 
 int main() {
+  hardware_simulator::WindowTarget checked{};
+  checked.verify_client = true;
+  assert(!mouse.Send(origin, WM_LBUTTONDOWN, 0, checked));
+  assert(calls == 0);
   CheckMapping();
   CheckButtons();
   for (int delta : {-120, 1, 240}) {

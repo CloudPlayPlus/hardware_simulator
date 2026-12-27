@@ -4,6 +4,10 @@
 #include <cstdint>
 
 #include "window_mouse_sender.h"
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+#include "../service/desktop_service_input_client.h"
+#include "ipc_protocol.h"
+#endif
 
 namespace hardware_simulator {
 namespace {
@@ -47,7 +51,34 @@ DWORD ButtonFlag(UINT kind, bool swapped) {
 }
 }  // namespace
 
-bool WindowMouseSender::Send(POINT screen, UINT kind, int delta) const {
+bool WindowMouseSender::Submit(WindowTarget target, INPUT* batch, UINT count) const {
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  desktop_ipc::WindowInput request{};
+  request.created = GetTickCount64();
+  request.root = reinterpret_cast<uintptr_t>(target.root);
+  request.recipient = reinterpret_cast<uintptr_t>(target.recipient);
+  request.pid = target.pid;
+  request.foreground = reinterpret_cast<uintptr_t>(target.foreground);
+  request.capture = reinterpret_cast<uintptr_t>(target.capture);
+  if (batch->type == INPUT_KEYBOARD) {
+    request.vk = batch->ki.wVk;
+    request.flags = batch->ki.dwFlags;
+  } else {
+    request.flags = batch->mi.dwFlags | batch[count - 1].mi.dwFlags;
+    request.x = batch->mi.dx;
+    request.y = batch->mi.dy;
+    request.data = static_cast<int32_t>(batch[count - 1].mi.mouseData);
+  }
+  if (target.verify_client) request.flags |= desktop_ipc::kVerifyWindowClient;
+  if (auto result = DesktopServiceInputClient::Instance().SendWindowRequest(request))
+    return *result;
+#endif
+  // 本机无法确认命中时不能自行注入。
+  if (target.verify_client) return false;
+  return send(count, batch, sizeof(INPUT)) == count;
+}
+
+bool WindowMouseSender::Send(POINT screen, UINT kind, int delta, WindowTarget target) const {
   INPUT batch[2]{};
   batch[0].type = INPUT_MOUSE;
   auto& move = batch[0].mi;
@@ -78,7 +109,7 @@ bool WindowMouseSender::Send(POINT screen, UINT kind, int delta) const {
   if (!monitor(screen, MONITOR_DEFAULTTONULL) || !clip(&bounds) ||
       !PtInRect(&bounds, screen))
     return false;
-  return send(count, batch, sizeof(INPUT)) == count;
+  return Submit(target, batch, count);
 }
 
 bool WindowMouseSender::Release(UINT up_kind) const {
@@ -88,11 +119,50 @@ bool WindowMouseSender::Release(UINT up_kind) const {
   INPUT up{};
   up.type = INPUT_MOUSE;
   up.mi.dwFlags = ButtonFlag(up_kind, metric(SM_SWAPBUTTON) != 0);
-  return send(1, &up, sizeof(INPUT)) == 1;
+  return Submit({}, &up, 1);
 }
 
-bool SendWindowMouse(POINT screen, UINT kind, int delta) {
-  return kDesktop.Send(screen, kind, delta);
+bool ProbeSecureWindow(DWORD& prompt, DWORD& display) {
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  return DesktopServiceInputClient::Instance().ProbeSecureWindow(prompt, display);
+#else
+  (void)prompt;
+  (void)display;
+  return false;
+#endif
+}
+
+bool SendSecureInput(DWORD prompt, DWORD display, const INPUT& input) {
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  desktop_ipc::WindowInput request{};
+  request.root = prompt;
+  request.recipient = display;
+  request.created = GetTickCount64();
+  if (input.type == INPUT_KEYBOARD) {
+    request.vk = input.ki.wVk;
+    request.flags = input.ki.dwFlags;
+  } else {
+    request.flags = input.mi.dwFlags;
+    request.x = input.mi.dx;
+    request.y = input.mi.dy;
+    request.data = static_cast<int32_t>(input.mi.mouseData);
+  }
+  return DesktopServiceInputClient::Instance().SendWindowRequest(request, true).value_or(false);
+#else
+  (void)prompt;
+  (void)display;
+  (void)input;
+  return false;
+#endif
+}
+
+bool SendWindowInput(WindowTarget target, const INPUT& input) {
+  INPUT copy = input;
+  return kDesktop.Submit(target, &copy, 1);
+}
+
+bool SendWindowMouse(WindowTarget target, POINT screen, UINT kind, int delta) {
+  return kDesktop.Send(screen, kind, delta, target);
 }
 
 bool ReleaseWindowMouse(UINT up_kind) { return kDesktop.Release(up_kind); }

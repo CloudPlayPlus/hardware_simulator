@@ -179,7 +179,7 @@ void DesktopServiceInputClient::SetServiceAvailable(bool available) {
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
   if (direct_input_) return;
 #endif
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::unique_lock<std::mutex> lock(mutex_);
   service_available_ = available;
   if (!service_available_) {
     reset_requested_ = true;
@@ -190,7 +190,70 @@ void DesktopServiceInputClient::SetServiceAvailable(bool available) {
     StartInputThreadLocked();
   }
   input_cv_.notify_all();
+  lock.unlock();
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  if (!available) CloseWindowPipe();
+#endif
 }
+
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+void DesktopServiceInputClient::CloseWindowPipe() {
+  std::lock_guard<std::mutex> lock(window_mutex_);
+  if (window_pipe_ != INVALID_HANDLE_VALUE) CloseHandle(window_pipe_);
+  window_pipe_ = INVALID_HANDLE_VALUE;
+}
+
+bool DesktopServiceInputClient::ProbeSecureWindow(DWORD& prompt, DWORD& display) {
+  std::unique_lock<std::mutex> guard(control_mutex_, std::try_to_lock);
+  if (!guard || !EnsureConnectedLocked()) return false;
+  ControlConnection connection{this};
+  desktop_ipc::SecureDisplay state{};
+  if (!ExchangeRawLocked(desktop_ipc::MSG_SECURE_STATE, nullptr, 0,
+      desktop_ipc::MSG_SECURE_STATE_RESP, &state, sizeof(state), 50)) return false;
+  prompt = state.prompt;
+  display = state.display;
+  return true;
+}
+
+// 只有尚未选择服务时才允许本地投递。已提交的请求即使丢失回执也不能重放。
+std::optional<bool> DesktopServiceInputClient::SendWindowRequest(
+    const desktop_ipc::WindowInput& input, bool secure) {
+  std::lock_guard<std::mutex> lock(window_mutex_);
+  {
+    std::lock_guard<std::mutex> state(mutex_);
+    if (stop_requested_) return false;
+    if (!service_available_) return std::nullopt;
+  }
+  if (window_pipe_ == INVALID_HANDLE_VALUE) window_pipe_ = TryConnect();
+  if (window_pipe_ == INVALID_HANDLE_VALUE) return false;
+  if (++window_seq_ == 0) ++window_seq_;
+  struct Request {
+    desktop_ipc::MsgHeader header;
+    desktop_ipc::WindowInput body;
+  } request{{secure ? desktop_ipc::MSG_SECURE_INPUT : desktop_ipc::MSG_WINDOW_INPUT,
+             sizeof(input), window_seq_}, input};
+  struct Response {
+    desktop_ipc::MsgHeader header;
+    desktop_ipc::BoolResponse body;
+  } response{};
+  OVERLAPPED ov{};
+  ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (!ov.hEvent) return false;
+  DWORD size = 0;
+  const bool done = TransactNamedPipe(window_pipe_, &request, sizeof(request),
+      &response, sizeof(response), &size, &ov) ||
+      (GetLastError() == ERROR_IO_PENDING && CompleteIo(window_pipe_, ov, 40, nullptr, size));
+  CloseHandle(ov.hEvent);
+  if (!done || size != sizeof(response) || response.header.seq != window_seq_ ||
+      response.header.type != desktop_ipc::MSG_BOOL_RESP ||
+      response.header.payload_size != sizeof(response.body)) {
+    CloseHandle(window_pipe_);
+    window_pipe_ = INVALID_HANDLE_VALUE;
+    return false;
+  }
+  return response.body.ok == 1;
+}
+#endif
 
 bool DesktopServiceInputClient::SendInputMessage(const INPUT& input) {
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
@@ -445,6 +508,9 @@ void DesktopServiceInputClient::Close() {
     }
   }
   if (input_thread.joinable()) input_thread.join();
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  CloseWindowPipe();
+#endif
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (interrupt_event_) CloseHandle(interrupt_event_);
