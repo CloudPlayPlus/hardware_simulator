@@ -2,6 +2,7 @@
 #include "input_dispatcher.h"
 #include "input_injector.h"
 #include <stdexcept>
+#include <future>
 #include <vector>
 
 #define CHECK(value) do { if (!(value)) throw std::runtime_error(#value); } while (0)
@@ -30,6 +31,39 @@ class DesktopServiceInputClientTestPeer {
     DesktopServiceInputClient client;
     // Production selection is the process token; only this private test peer
     // substitutes it. No command-line or Dart flag can enable the backend.
+    // 独立测试管道，成功和明确拒绝都必须以回执为准，不把点击拆进桌面队列。
+    client.pipe_name_ = L"\\\\.\\pipe\\cpp_window_test_" +
+                        std::to_wstring(GetCurrentProcessId());
+    HANDLE server = CreateNamedPipeW(client.pipe_name_.c_str(), PIPE_ACCESS_DUPLEX,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr);
+    CHECK(server != INVALID_HANDLE_VALUE);
+    client.service_available_ = true;
+    auto receiver = std::async(std::launch::async, [&] {
+      CHECK(ConnectNamedPipe(server, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED);
+      for (uint32_t ok : {1u, 0u}) {
+        struct Packet { desktop_ipc::MsgHeader header; desktop_ipc::WindowInput input; } packet{};
+        DWORD size = 0;
+        CHECK(ReadFile(server, &packet, sizeof(packet), &size, nullptr));
+        CHECK(size == sizeof(packet) && packet.header.type == desktop_ipc::MSG_WINDOW_INPUT);
+        CHECK(packet.input.pid == 57 && packet.input.x == 123 &&
+              (packet.input.flags & MOUSEEVENTF_LEFTDOWN));
+        uint32_t result[] = {desktop_ipc::MSG_BOOL_RESP, 4, packet.header.seq, ok};
+        CHECK(WriteFile(server, result, sizeof(result), &size, nullptr));
+      }
+    });
+    desktop_ipc::WindowInput request{};
+    request.pid = 57;
+    request.x = 123;
+    request.flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE |
+                    MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_LEFTDOWN;
+    CHECK(client.SendWindowRequest(request).value());
+    CHECK(!client.SendWindowRequest(request).value());
+    receiver.get();
+    CloseHandle(server);
+    CHECK(!client.SendWindowRequest(request).value());
+    client.SetServiceAvailable(false);
+    CHECK(!client.SendWindowRequest(request).has_value());
+    CHECK(client.input_queue_.empty());
     client.direct_input_ = std::make_unique<desktop_svc::InputDispatcher>();
     client.SetServiceAvailable(false);
     CHECK(!client.input_thread_.joinable());

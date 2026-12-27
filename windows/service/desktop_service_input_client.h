@@ -8,6 +8,7 @@
 #include <deque>
 #include <mutex>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -16,6 +17,7 @@
 
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
 namespace desktop_svc { class InputDispatcher; }
+namespace desktop_ipc { struct WindowInput; }
 #endif
 
 namespace hardware_simulator {
@@ -25,6 +27,10 @@ class DesktopServiceInputClient {
   static DesktopServiceInputClient& Instance();
 
   void SetServiceAvailable(bool available);
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  bool ProbeSecureWindow(DWORD& prompt, DWORD& display);
+  std::optional<bool> SendWindowRequest(const desktop_ipc::WindowInput& input, bool secure = false);
+#endif
   bool SendInputMessage(const INPUT& input);
   bool SendTouchInput(const POINTER_TYPE_INFO* pointers, uint32_t count);
   bool SendPenInput(const POINTER_TYPE_INFO& pointer);
@@ -49,6 +55,10 @@ class DesktopServiceInputClient {
   friend class DesktopServiceInputClientTestPeer;
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
   std::unique_ptr<desktop_svc::InputDispatcher> direct_input_;
+  std::mutex window_mutex_;
+  HANDLE window_pipe_ = INVALID_HANDLE_VALUE;
+  uint32_t window_seq_ = 0;
+  void CloseWindowPipe();
 #endif
   struct ControlConnection {
     DesktopServiceInputClient* client;
