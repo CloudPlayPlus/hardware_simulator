@@ -1,4 +1,5 @@
 #include "../service/desktop_service_input_client.h"
+#include "../include/hardware_simulator/window_mouse.h"
 #include "input_dispatcher.h"
 #include "input_injector.h"
 #include <stdexcept>
@@ -28,7 +29,7 @@ namespace hardware_simulator {
 class DesktopServiceInputClientTestPeer {
  public:
   static void Run() {
-    DesktopServiceInputClient client;
+    auto& client = DesktopServiceInputClient::Instance();
     // Production selection is the process token; only this private test peer
     // substitutes it. No command-line or Dart flag can enable the backend.
     // 独立测试管道，成功和明确拒绝都必须以回执为准，不把点击拆进桌面队列。
@@ -40,13 +41,20 @@ class DesktopServiceInputClientTestPeer {
     client.service_available_ = true;
     auto receiver = std::async(std::launch::async, [&] {
       CHECK(ConnectNamedPipe(server, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED);
-      for (uint32_t ok : {1u, 0u}) {
+      for (uint32_t i = 0; i < 4; ++i) {
+        const uint32_t ok = i % 2 == 0 ? 1u : 0u;
         struct Packet { desktop_ipc::MsgHeader header; desktop_ipc::WindowInput input; } packet{};
         DWORD size = 0;
         CHECK(ReadFile(server, &packet, sizeof(packet), &size, nullptr));
         CHECK(size == sizeof(packet) && packet.header.type == desktop_ipc::MSG_WINDOW_INPUT);
-        CHECK(packet.input.pid == 57 && packet.input.x == 123 &&
-              (packet.input.flags & MOUSEEVENTF_LEFTDOWN));
+        if (i < 2) {
+          CHECK(packet.input.pid == 57 && packet.input.x == 123 &&
+                (packet.input.flags & MOUSEEVENTF_LEFTDOWN));
+        } else {
+          CHECK(packet.input.flags == desktop_ipc::kWindowState && packet.input.root == 42 &&
+                packet.input.pid == 57 && packet.input.recipient == 0 &&
+                packet.input.data == SW_RESTORE && !packet.input.x && !packet.input.y);
+        }
         uint32_t result[] = {desktop_ipc::MSG_BOOL_RESP, 4, packet.header.seq, ok};
         CHECK(WriteFile(server, result, sizeof(result), &size, nullptr));
       }
@@ -58,11 +66,17 @@ class DesktopServiceInputClientTestPeer {
                     MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_LEFTDOWN;
     CHECK(client.SendWindowRequest(request).value());
     CHECK(!client.SendWindowRequest(request).value());
+    const auto restore = [] {
+      return RequestWindowState(reinterpret_cast<HWND>(42), 57, nullptr, SW_RESTORE);
+    };
+    CHECK(restore().value());
+    CHECK(!restore().value());
     receiver.get();
     CloseHandle(server);
     CHECK(!client.SendWindowRequest(request).value());
     client.SetServiceAvailable(false);
     CHECK(!client.SendWindowRequest(request).has_value());
+    CHECK(!restore().has_value());
     CHECK(client.input_queue_.empty());
     client.direct_input_ = std::make_unique<desktop_svc::InputDispatcher>();
     client.SetServiceAvailable(false);

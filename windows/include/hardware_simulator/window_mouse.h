@@ -35,6 +35,10 @@ WINDOW_MOUSE_API bool SendWindowMouse(WindowTarget target, POINT screen, UINT ki
 // recipient 指向原遮挡控件。仅未选用服务时返回 nullopt。
 WINDOW_MOUSE_API std::optional<bool> RequestWindowUncover(WindowTarget target, POINT screen);
 
+// 仅未启用服务时返回 nullopt。show 为零表示只调整外框大小。
+WINDOW_MOUSE_API std::optional<bool> RequestWindowState(
+    HWND root, DWORD pid, HWND owner, int show, int width = 0, int height = 0);
+
 // Cancel a held logical button without moving. Accepts only L/R/MBUTTONUP.
 WINDOW_MOUSE_API bool ReleaseWindowMouse(UINT up_kind);
 

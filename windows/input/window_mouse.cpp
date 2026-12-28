@@ -185,6 +185,31 @@ std::optional<bool> RequestWindowUncover(WindowTarget target, POINT screen) {
 #endif
 }
 
+std::optional<bool> RequestWindowState(HWND root, DWORD pid, HWND owner,
+                                       int show, int width, int height) {
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  if (!root || !pid) return false;
+  desktop_ipc::WindowInput request{};
+  request.created = GetTickCount64();
+  request.root = reinterpret_cast<uintptr_t>(root);
+  request.pid = pid;
+  request.recipient = reinterpret_cast<uintptr_t>(owner);
+  request.flags = desktop_ipc::kWindowState;
+  request.data = show;
+  request.x = width;
+  request.y = height;
+  return DesktopServiceInputClient::Instance().SendWindowRequest(request);
+#else
+  (void)root;
+  (void)pid;
+  (void)owner;
+  (void)show;
+  (void)width;
+  (void)height;
+  return std::nullopt;
+#endif
+}
+
 bool ReleaseWindowDrag(HWND root, DWORD pid) {
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
   if (!root || !pid) return false;
