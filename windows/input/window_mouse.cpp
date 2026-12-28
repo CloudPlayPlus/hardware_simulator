@@ -155,6 +155,37 @@ bool SendSecureInput(DWORD prompt, DWORD display, const INPUT& input) {
 #endif
 }
 
+std::optional<bool> SendWindowMoves(WindowTarget target, const POINT* moves, size_t count) {
+  constexpr size_t limit = 16;
+  if (!moves || !count || count > limit || !target.root || !target.recipient ||
+      target.root != target.foreground || !target.pid) return false;
+  for (size_t i = 0; i < count; ++i) {
+    const auto& p = moves[i];
+    if ((!p.x && !p.y) || p.x < -32767 || p.x > 32767 || p.y < -32767 || p.y > 32767)
+      return false;
+  }
+#ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  static_assert(limit == desktop_ipc::kMaxWindowMoves);
+  desktop_ipc::WindowInput requests[limit]{};
+  const auto now = GetTickCount64();
+  for (size_t i = 0; i < count; ++i) {
+    auto& w = requests[i];
+    w.created = now;
+    w.root = w.foreground = reinterpret_cast<uintptr_t>(target.root);
+    w.recipient = reinterpret_cast<uintptr_t>(target.recipient);
+    w.pid = target.pid;
+    w.capture = reinterpret_cast<uintptr_t>(target.capture);
+    w.flags = MOUSEEVENTF_MOVE;
+    w.x = moves[i].x;
+    w.y = moves[i].y;
+  }
+  if (auto result = DesktopServiceInputClient::Instance().SendWindowBatch(requests, count))
+    return *result;
+#endif
+  // 未选择服务。调用者沿用本地逐条复核路径，不能重放已提交的批次。
+  return std::nullopt;
+}
+
 bool SendWindowInput(WindowTarget target, const INPUT& input) {
   INPUT copy = input;
   return kDesktop.Submit(target, &copy, 1);

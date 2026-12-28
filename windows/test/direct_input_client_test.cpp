@@ -58,6 +58,16 @@ class DesktopServiceInputClientTestPeer {
         uint32_t result[] = {desktop_ipc::MSG_BOOL_RESP, 4, packet.header.seq, ok};
         CHECK(WriteFile(server, result, sizeof(result), &size, nullptr));
       }
+      // 同一回执对应整批，顺序及正负位移不能被合并。
+      struct Moves { desktop_ipc::MsgHeader header; desktop_ipc::WindowInput input[2]; } packet{};
+      DWORD size = 0;
+      CHECK(ReadFile(server, &packet, sizeof(packet), &size, nullptr));
+      CHECK(size == sizeof(packet) && packet.header.type == desktop_ipc::MSG_WINDOW_INPUT);
+      CHECK(packet.header.payload_size == sizeof(packet.input));
+      CHECK(packet.input[0].x == -11 && packet.input[1].x == 9);
+      CHECK(packet.input[1].pid == 57 && packet.input[1].flags == MOUSEEVENTF_MOVE);
+      uint32_t result[] = {desktop_ipc::MSG_BOOL_RESP, 4, packet.header.seq, 0};
+      CHECK(WriteFile(server, result, sizeof(result), &size, nullptr));
     });
     desktop_ipc::WindowInput request{};
     request.pid = 57;
@@ -71,12 +81,19 @@ class DesktopServiceInputClientTestPeer {
     };
     CHECK(restore().value());
     CHECK(!restore().value());
+    const WindowTarget target{reinterpret_cast<HWND>(42), reinterpret_cast<HWND>(42), 57,
+                              reinterpret_cast<HWND>(42)};
+    const POINT moves[] = {{-11, 7}, {9, 2}};
+    CHECK(!SendWindowMoves(target, moves, 0).value());
+    CHECK(!SendWindowMoves(target, moves, 17).value());
+    CHECK(!SendWindowMoves(target, moves, 2).value());
     receiver.get();
     CloseHandle(server);
     CHECK(!client.SendWindowRequest(request).value());
     client.SetServiceAvailable(false);
     CHECK(!client.SendWindowRequest(request).has_value());
     CHECK(!restore().has_value());
+    CHECK(!SendWindowMoves(target, moves, 2).has_value());
     CHECK(client.input_queue_.empty());
     client.direct_input_ = std::make_unique<desktop_svc::InputDispatcher>();
     client.SetServiceAvailable(false);

@@ -28,6 +28,8 @@ class DesktopServiceInputClient {
 
   void SetServiceAvailable(bool available);
 #ifdef CLOUDPLAYPLUS_DIRECT_INPUT
+  std::optional<bool> SendWindowBatch(const desktop_ipc::WindowInput* inputs, size_t count,
+                                      bool secure = false);
   bool ProbeSecureWindow(DWORD& prompt, DWORD& display);
   std::optional<bool> SendWindowRequest(const desktop_ipc::WindowInput& input, bool secure = false);
 #endif

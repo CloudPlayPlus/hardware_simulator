@@ -22,6 +22,8 @@ struct WindowTarget {
 
 WINDOW_MOUSE_API bool ProbeSecureWindow(DWORD& prompt, DWORD& display);
 WINDOW_MOUSE_API bool SendSecureInput(DWORD prompt, DWORD display, const INPUT& input);
+// 从窗口工作线程调用。连续相对移动逐次注入，任何失败都禁止重放。
+WINDOW_MOUSE_API std::optional<bool> SendWindowMoves(WindowTarget target, const POINT* moves, size_t count);
 WINDOW_MOUSE_API bool SendWindowInput(WindowTarget target, const INPUT& input);
 
 // The caller must authorize the target and its capture before each call.
