@@ -218,6 +218,13 @@ bool DesktopServiceInputClient::ProbeSecureWindow(DWORD& prompt, DWORD& display)
 // 只有尚未选择服务时才允许本地投递。已提交的请求即使丢失回执也不能重放。
 std::optional<bool> DesktopServiceInputClient::SendWindowRequest(
     const desktop_ipc::WindowInput& input, bool secure) {
+  return SendWindowBatch(&input, 1, secure);
+}
+
+std::optional<bool> DesktopServiceInputClient::SendWindowBatch(
+    const desktop_ipc::WindowInput* inputs, size_t count, bool secure) {
+  if (!inputs || !count || count > desktop_ipc::kMaxWindowMoves || (secure && count != 1))
+    return false;
   std::lock_guard<std::mutex> lock(window_mutex_);
   {
     std::lock_guard<std::mutex> state(mutex_);
@@ -229,9 +236,13 @@ std::optional<bool> DesktopServiceInputClient::SendWindowRequest(
   if (++window_seq_ == 0) ++window_seq_;
   struct Request {
     desktop_ipc::MsgHeader header;
-    desktop_ipc::WindowInput body;
-  } request{{secure ? desktop_ipc::MSG_SECURE_INPUT : desktop_ipc::MSG_WINDOW_INPUT,
-             sizeof(input), window_seq_}, input};
+    desktop_ipc::WindowInput body[desktop_ipc::kMaxWindowMoves];
+  } request;
+  const auto bytes = static_cast<uint32_t>(count * sizeof(*inputs));
+  request.header = {secure ? desktop_ipc::MSG_SECURE_INPUT : desktop_ipc::MSG_WINDOW_INPUT,
+                    bytes, window_seq_};
+  memcpy(request.body, inputs, bytes);
+  const auto request_size = static_cast<DWORD>(sizeof(request.header) + bytes);
   struct Response {
     desktop_ipc::MsgHeader header;
     desktop_ipc::BoolResponse body;
@@ -240,7 +251,7 @@ std::optional<bool> DesktopServiceInputClient::SendWindowRequest(
   ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!ov.hEvent) return false;
   DWORD size = 0;
-  const bool done = TransactNamedPipe(window_pipe_, &request, sizeof(request),
+  const bool done = TransactNamedPipe(window_pipe_, &request, request_size,
       &response, sizeof(response), &size, &ov) ||
       (GetLastError() == ERROR_IO_PENDING && CompleteIo(window_pipe_, ov, 40, nullptr, size));
   CloseHandle(ov.hEvent);
