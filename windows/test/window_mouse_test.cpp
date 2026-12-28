@@ -167,6 +167,8 @@ int main() {
   assert(!hardware_simulator::ReleaseWindowDrag(nullptr, 0));
   assert(!hardware_simulator::ReleaseWindowDrag(reinterpret_cast<HWND>(1), 42));
   assert(!hardware_simulator::RequestWindowUncover({}, origin).has_value());
+  assert(!hardware_simulator::RequestWindowState(
+      reinterpret_cast<HWND>(1), 42, nullptr, SW_RESTORE).has_value());
   assert(calls == 0);
   CheckMapping();
   CheckButtons();

@@ -48,7 +48,7 @@ add_test(NAME service_command_result COMMAND service_command_result_test)
 set(CLOUDPLAYPLUS_SERVICE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../../../../windows/desktop_service"
   CACHE PATH "Companion service checkout for direct input tests")
 if(EXISTS "${CLOUDPLAYPLUS_SERVICE_SOURCE}/src/input_dispatcher.cpp")
-  add_executable(direct_input_client_test direct_input_client_test.cpp
+  add_executable(direct_input_client_test direct_input_client_test.cpp ../input/window_mouse.cpp
     ../service/desktop_service_input_client.cpp
     "${CLOUDPLAYPLUS_SERVICE_SOURCE}/src/input_dispatcher.cpp")
   target_include_directories(direct_input_client_test PRIVATE "${CLOUDPLAYPLUS_SERVICE_SOURCE}/src")
