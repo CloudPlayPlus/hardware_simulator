@@ -10,7 +10,7 @@ final class MouseInjector {
   private var activeMouseButtonId: Int?
   private var activeMouseClickCount: Int64 = 1
   private let inputSession: MacInputSession
-  private let mouseEventSource: CGEventSource?
+  fileprivate let mouseEventSource: CGEventSource?
   private var injectedMouseButtonIds = Set<Int>()
   var hostDoubleClickInterval: TimeInterval?
   private let maxDoubleClickDistance: CGFloat = 6
@@ -104,6 +104,22 @@ final class MouseInjector {
       return MacDisplayCoordinateMapper.clamp(location, to: bounds) ?? location
   }
 
+  fileprivate func mouseEvent(button: CGMouseButton, type: CGEventType, location: CGPoint,
+                              clickCount: Int64, delta: CGPoint = .zero) -> CGEvent? {
+      let event = CGEvent(
+          mouseEventSource: mouseEventSource,
+          mouseType: type,
+          mouseCursorPosition: location,
+          mouseButton: button
+      )
+
+      event?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.rawValue))
+      event?.setIntegerValueField(.mouseEventClickState, value: clickCount)
+      event?.setDoubleValueField(.mouseEventDeltaX, value: Double(delta.x))
+      event?.setDoubleValueField(.mouseEventDeltaY, value: Double(delta.y))
+      return event
+  }
+
   @discardableResult
   private func postMouse(
       button: CGMouseButton,
@@ -125,17 +141,9 @@ final class MouseInjector {
           return true
       }
 #endif
-      let event = CGEvent(
-          mouseEventSource: mouseEventSource,
-          mouseType: type,
-          mouseCursorPosition: location,
-          mouseButton: button
-      )
-
-      event?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.rawValue))
-      event?.setIntegerValueField(.mouseEventClickState, value: clickCount)
-      event?.setDoubleValueField(.mouseEventDeltaX, value: Double(rawLocation.x - previousLocation.x))
-      event?.setDoubleValueField(.mouseEventDeltaY, value: Double(rawLocation.y - previousLocation.y))
+      let event = mouseEvent(button: button, type: type, location: location, clickCount: clickCount,
+                             delta: CGPoint(x: rawLocation.x - previousLocation.x,
+                                            y: rawLocation.y - previousLocation.y))
       event?.post(tap: .cghidEventTap)
 
       // Mirrors Sunshine: some macOS apps only observe the cursor position
@@ -386,3 +394,89 @@ final class MouseInjector {
     }
   }
 }
+
+#if CLOUDPLAYPLUS_DMG_DISTRIBUTION
+// 每个前台窗口独占一个实例。Host 同步核验目标后传入 Quartz 屏幕坐标，
+// 不再读取桌面鼠标作为点击位置，也不把越界坐标钳制到其他窗口。
+public final class MacWindowMouse {
+  private let injector = MouseInjector(session: .desktop)
+  private var held: [UInt32: Int64] = [:]
+  private static let kinds: [(down: CGEventType, up: CGEventType, drag: CGEventType)] = [
+    (.leftMouseDown, .leftMouseUp, .leftMouseDragged),
+    (.rightMouseDown, .rightMouseUp, .rightMouseDragged),
+    (.otherMouseDown, .otherMouseUp, .otherMouseDragged),
+  ]
+
+  var location = { () -> CGPoint in
+    let point = NSEvent.mouseLocation
+    return CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).maxY - point.y)
+  }
+  var pressed = { NSEvent.pressedMouseButtons }
+  var post: (CGEvent) -> Void = { event in
+    event.post(tap: .cghidEventTap)
+    // 与桌面注入保持一致，移动时同步硬件指针。清理松键绝不移动指针。
+    switch event.type {
+    case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+      CGWarpMouseCursorPosition(event.location)
+    default: break
+    }
+  }
+
+  public init() {}
+
+  public func send(kind: Int, at point: CGPoint, delta: Int, flags: CGEventFlags) {
+    let owned = held.keys.reduce(0) { $0 | (1 << Int($1)) }
+    guard pressed() & ~owned == 0, point.x.isFinite, point.y.isFinite,
+          let source = injector.mouseEventSource else { cancel(); return }
+    let event: CGEvent?
+    switch kind {
+    case 0x200:
+      let button = held.keys.min().flatMap(CGMouseButton.init(rawValue:))
+      let type = button.map { Self.kinds[Int($0.rawValue)].drag } ?? .mouseMoved
+      let previous = location()
+      event = injector.mouseEvent(button: button ?? .left, type: type, location: point,
+                                  clickCount: 0, delta: CGPoint(x: point.x - previous.x, y: point.y - previous.y))
+    case 0x201, 0x203: button(.left, down: true, at: point, flags: flags, count: kind == 0x203 ? 2 : 1); return
+    case 0x202: button(.left, down: false, at: point, flags: flags); return
+    case 0x204, 0x205, 0x206:
+      button(.right, down: kind != 0x205, at: point, flags: flags, count: kind == 0x206 ? 2 : 1)
+      return
+    case 0x207, 0x208, 0x209:
+      button(.center, down: kind != 0x208, at: point, flags: flags, count: kind == 0x209 ? 2 : 1)
+      return
+    case 0x20a:
+      guard delta != 0, (-1200...1200).contains(delta) else { return }
+      event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1,
+                      wheel1: Int32(delta), wheel2: 0, wheel3: 0)
+      event?.location = point
+    default: return
+    }
+    guard let event else { cancel(); return }
+    event.flags = flags
+    post(event)
+  }
+
+  private func button(_ button: CGMouseButton, down: Bool, at point: CGPoint,
+                      flags: CGEventFlags, count: Int64 = 1) {
+    let id = button.rawValue
+    let kinds = Self.kinds[Int(id)]
+    guard down == (held[id] == nil),
+          let event = injector.mouseEvent(button: button, type: down ? kinds.down : kinds.up,
+                                          location: point, clickCount: held[id] ?? count) else { return }
+    event.flags = flags
+    held[id] = down ? count : nil
+    post(event)
+  }
+
+  public func cancel() {
+    guard !held.isEmpty else { return }
+    // 取消不复用上次命中的坐标，避免切窗时把指针拉回旧窗口。
+    let point = location()
+    for id in held.keys {
+      if let key = CGMouseButton(rawValue: id) { button(key, down: false, at: point, flags: []) }
+    }
+  }
+
+  deinit { cancel() }
+}
+#endif
