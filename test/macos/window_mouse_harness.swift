@@ -26,6 +26,15 @@ struct WindowMouseTests {
     precondition(events.allSatisfy { $0.location == point && $0.flags.contains(.maskShift) })
     precondition(events.suffix(2).allSatisfy { $0.getIntegerValueField(.mouseEventClickState) == 2 })
     events.removeAll()
+    for (down, type) in [(0x204, CGEventType.rightMouseDown), (0x207, .otherMouseDown)] {
+      send(down)
+      send(down + 1)
+      send(down + 2)
+      send(down + 1)
+      precondition(events.count == 4 && events[2].type == type)
+      precondition(events.map { $0.getIntegerValueField(.mouseEventClickState) } == [1, 1, 2, 2])
+      events.removeAll()
+    }
     mouse.pressed = { 1 }
     send(0x201)
     send(0x200)

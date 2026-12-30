@@ -438,8 +438,12 @@ public final class MacWindowMouse {
                                   clickCount: 0, delta: CGPoint(x: point.x - previous.x, y: point.y - previous.y))
     case 0x201, 0x203: button(.left, down: true, at: point, flags: flags, count: kind == 0x203 ? 2 : 1); return
     case 0x202: button(.left, down: false, at: point, flags: flags); return
-    case 0x204, 0x205: button(.right, down: kind == 0x204, at: point, flags: flags); return
-    case 0x207, 0x208: button(.center, down: kind == 0x207, at: point, flags: flags); return
+    case 0x204, 0x205, 0x206:
+      button(.right, down: kind != 0x205, at: point, flags: flags, count: kind == 0x206 ? 2 : 1)
+      return
+    case 0x207, 0x208, 0x209:
+      button(.center, down: kind != 0x208, at: point, flags: flags, count: kind == 0x209 ? 2 : 1)
+      return
     case 0x20a:
       guard delta != 0, (-1200...1200).contains(delta) else { return }
       event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1,
