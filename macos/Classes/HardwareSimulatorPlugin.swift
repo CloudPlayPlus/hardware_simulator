@@ -54,6 +54,15 @@ public class HardwareSimulatorPlugin: NSObject, FlutterPlugin {
   }
 
 #if CLOUDPLAYPLUS_DMG_DISTRIBUTION
+  // RemoteApp 在主线程同步核验落点，不改变桌面串流的光标订阅或历史采样。
+  public static func windowCursorVisible(_ cursor: NSCursor?) -> Bool? {
+    guard Thread.isMainThread, let monitor = registeredInstances.allObjects.first?.router.cursor,
+          let visible = monitor.currentWindowServerCursorVisibility() else { return nil }
+    if !visible { return false }
+    guard let cursor else { return nil }
+    return CursorMonitor.cursorImageIsFullyTransparent(cursor.image).map { !$0 }
+  }
+
   public enum StreamDisplayChange {
     case foldPixels(Int, Int)
     case desktopMode(CGDisplayMode)

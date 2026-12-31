@@ -432,17 +432,17 @@ final class CursorMonitor {
     return rawValue.map { $0 != 0 }
   }
 
-  private func currentWindowServerCursorVisibility() -> Bool {
+  func currentWindowServerCursorVisibility() -> Bool? {
     if let slCursorIsVisible = resolveSLCursorIsVisibleFunction() {
-      return Self.cursorVisibilityValue(slCursorIsVisible()) ?? true
+      return Self.cursorVisibilityValue(slCursorIsVisible())
     } else if let cgCursorIsVisible = resolveCGCursorIsVisibleFunction() {
-      return Self.cursorVisibilityValue(cgCursorIsVisible()) ?? true
+      return Self.cursorVisibilityValue(cgCursorIsVisible())
     }
-    return true
+    return nil
   }
 
   private func currentSystemCursorVisibility() -> Bool {
-    let windowServerVisible = currentWindowServerCursorVisibility()
+    let windowServerVisible = currentWindowServerCursorVisibility() ?? true
     let cursorImage = NSCursor.currentSystem?.image
     let cursorImageIsFullyTransparent = cursorImage.flatMap {
       Self.cursorImageIsFullyTransparent($0)
@@ -462,7 +462,7 @@ final class CursorMonitor {
     let cursorImageIsFullyTransparent = Self.cursorImageIsFullyTransparent(image)
     guard cursorImageIsFullyTransparent != nil else { return }
 
-    let windowServerVisible = currentWindowServerCursorVisibility()
+    let windowServerVisible = currentWindowServerCursorVisibility() ?? true
     let result = Self.reconciledCursorVisibility(
       windowServerVisible: windowServerVisible,
       previousWindowServerVisible: lastWindowServerCursorVisible,

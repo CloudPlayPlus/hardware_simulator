@@ -412,19 +412,15 @@ public final class MacWindowMouse {
     return CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).maxY - point.y)
   }
   var pressed = { NSEvent.pressedMouseButtons }
-  var post: (CGEvent) -> Void = { event in
-    event.post(tap: .cghidEventTap)
-    // 与桌面注入保持一致，移动时同步硬件指针。清理松键绝不移动指针。
-    switch event.type {
-    case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
-      CGWarpMouseCursorPosition(event.location)
-    default: break
-    }
-  }
+  var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+  var warp: (CGPoint) -> Void = { CGWarpMouseCursorPosition($0) }
 
   public init() {}
 
-  public func send(kind: Int, at point: CGPoint, delta: Int, flags: CGEventFlags) {
+  public var hasHeldButtons: Bool { !held.isEmpty }
+
+  public func send(kind: Int, at point: CGPoint, delta: Int, flags: CGEventFlags,
+                   relative: CGPoint? = nil) {
     let owned = held.keys.reduce(0) { $0 | (1 << Int($1)) }
     guard pressed() & ~owned == 0, point.x.isFinite, point.y.isFinite,
           let source = injector.mouseEventSource else { cancel(); return }
@@ -433,9 +429,13 @@ public final class MacWindowMouse {
     case 0x200:
       let button = held.keys.min().flatMap(CGMouseButton.init(rawValue:))
       let type = button.map { Self.kinds[Int($0.rawValue)].drag } ?? .mouseMoved
-      let previous = location()
+      // 相对移动只写入增量。落点仍为调用方已核验的当前指针位置。
+      let movement = relative ?? {
+        let previous = location()
+        return CGPoint(x: point.x - previous.x, y: point.y - previous.y)
+      }()
       event = injector.mouseEvent(button: button ?? .left, type: type, location: point,
-                                  clickCount: 0, delta: CGPoint(x: point.x - previous.x, y: point.y - previous.y))
+                                  clickCount: 0, delta: movement)
     case 0x201, 0x203: button(.left, down: true, at: point, flags: flags, count: kind == 0x203 ? 2 : 1); return
     case 0x202: button(.left, down: false, at: point, flags: flags); return
     case 0x204, 0x205, 0x206:
@@ -454,6 +454,7 @@ public final class MacWindowMouse {
     guard let event else { cancel(); return }
     event.flags = flags
     post(event)
+    if kind == 0x200 && relative == nil { warp(point) }
   }
 
   private func button(_ button: CGMouseButton, down: Bool, at point: CGPoint,
