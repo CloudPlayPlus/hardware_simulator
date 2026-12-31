@@ -8,6 +8,8 @@ struct WindowMouseTests {
     let current = CGPoint(x: 62, y: 81)
     let mouse = MacWindowMouse()
     var events: [CGEvent] = []
+    var warps: [CGPoint] = []
+    mouse.warp = { warps.append($0) }
     mouse.post = { events.append($0) }
     mouse.location = { current }
     mouse.pressed = { 0 }
@@ -57,5 +59,24 @@ struct WindowMouseTests {
     precondition(events.map(\.type) == [.otherMouseDown, .otherMouseUp, .scrollWheel, .mouseMoved])
     precondition(events[0].getIntegerValueField(.mouseEventButtonNumber) == 2)
     precondition(events[2].location == point)
+    precondition(warps == [point, point, point])
+
+    events.removeAll()
+    warps.removeAll()
+    mouse.send(kind: 0x200, at: current, delta: 0, flags: [], relative: CGPoint(x: 8, y: -3))
+    send(0x204)
+    precondition(mouse.hasHeldButtons)
+    mouse.send(kind: 0x200, at: current, delta: 0, flags: .maskShift, relative: CGPoint(x: -32767, y: 1))
+    mouse.cancel()
+    precondition(!mouse.hasHeldButtons)
+    precondition(events.map(\.type) == [.mouseMoved, .rightMouseDown, .rightMouseDragged, .rightMouseUp])
+    precondition(events[0].location == current && events[2].location == current)
+    precondition(events[0].getIntegerValueField(.mouseEventDeltaX) == 8)
+    precondition(events[0].getIntegerValueField(.mouseEventDeltaY) == -3)
+    precondition(events[2].getIntegerValueField(.mouseEventDeltaX) == -32767)
+    precondition(events[2].flags.contains(.maskShift))
+    mouse.pressed = { 1 }
+    mouse.send(kind: 0x200, at: current, delta: 0, flags: [], relative: CGPoint(x: 1, y: 0))
+    precondition(events.count == 4 && warps.isEmpty)
   }
 }
